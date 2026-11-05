@@ -1,0 +1,44 @@
+{
+  "name": "depthbook",
+  "version": "0.0.0",
+  "description": "Headless realtime order books, public exchange WebSocket adapters and React market depth views",
+  "license": "MIT",
+  "author": "Mert Dede",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/avhn/depthbook.git"
+  },
+  "homepage": "https://avhn.github.io/depthbook/",
+  "keywords": [
+    "order book",
+    "orderbook",
+    "market depth",
+    "depth chart",
+    "level 2",
+    "l2",
+    "websocket",
+    "binance",
+    "okx",
+    "coinbase",
+    "crypto",
+    "trading",
+    "react",
+    "hooks",
+    "typescript",
+    "realtime"
+  ],
+  "packageManager": "bun@1.5.0",
+  "type": "module",
+  "sideEffects": false,
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0"
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "lint": "bun lint --no-script --type-aware --max-warnings 0",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check"
+  }
+}

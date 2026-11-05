@@ -1,0 +1,9 @@
+[install]
+minimumReleaseAge = 1209600
+
+[lint]
+ignorePatterns = ["dist/**", "site/dist/**"]
+
+[fmt]
+printWidth = 100
+ignorePatterns = ["dist/**", "site/dist/**", "tests/fixtures/**"]
