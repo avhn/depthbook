@@ -1,0 +1,121 @@
+import { test, expect } from "bun:test";
+import { Book } from "../src/book.js";
+import { frame, setup } from "./helper.js";
+
+test("orders both sides, replaces quantities, removes zero and promotes reserved depth", () => {
+  const { book, start, send } = setup({ depthLimit: 2 });
+  start();
+  send(
+    frame(1, {
+      bids: [
+        ["8", "4"],
+        ["9", "2"],
+        ["5", "1"],
+      ],
+      asks: [
+        ["11", "3"],
+        ["10", "2"],
+        ["15", "1"],
+      ],
+    }),
+  );
+  const old = book.getView();
+  expect(old.bids.map((row) => row.price)).toEqual(["9", "8"]);
+  expect(old.asks.map((row) => row.price)).toEqual(["10", "11"]);
+  expect(old).toMatchObject({ spread: 1, mid: 9.5, maxTotal: 6, imbalance: 1 / 11 });
+  expect(book.getView({ levels: 20 })).toBe(old);
+  send(
+    frame(2, {
+      bids: [
+        ["9.00", "0.00"],
+        ["8.0", "2.0"],
+      ],
+      asks: [
+        ["9.5", "1"],
+        ["15", "0"],
+        ["20", "0"],
+      ],
+    }),
+  );
+  expect(book.getView().bids).toEqual([
+    { price: "8.0", size: "2.0", total: 2 },
+    { price: "5", size: "1", total: 3 },
+  ]);
+  expect(book.getView().asks.map((row) => row.price)).toEqual(["9.5", "10"]);
+  expect(old.bids[0]?.price).toBe("9");
+});
+test("non-power-of-ten ticks, exact boundaries, exact decimal sums, top N after grouping", () => {
+  const data = new Book();
+  data.apply(
+    frame(1, {
+      bids: [
+        ["0.34", "0.100"],
+        ["0.30", "0.2"],
+        ["0.29", "30"],
+      ],
+      asks: [
+        ["0.36", "0.10"],
+        ["0.40", "0.2"],
+        ["0.41", "3"],
+      ],
+    }),
+  );
+  const grouped = data.view({ levels: 1, grouping: "0.05" });
+  expect(grouped.bids).toEqual([{ price: "0.30", size: "0.300", total: 0.3 }]);
+  expect(grouped.asks).toEqual([{ price: "0.40", size: "0.30", total: 0.3 }]);
+  expect(grouped.spread).toBeCloseTo(0.02);
+  expect(grouped.imbalance).toBe(0);
+  expect(data.view({ grouping: "1" }).bids[0]?.price).toBe("0");
+  expect(data.view().asks[0]?.size).toBe("0.10");
+});
+test("feed depth truncates after a batch and snapshot replaces old levels", () => {
+  const data = new Book(Infinity, 2);
+  data.apply(
+    frame(1, {
+      bids: [
+        ["2", "1"],
+        ["1", "1"],
+        ["3", "1"],
+      ],
+    }),
+  );
+  data.apply(frame(2, { bids: [["3", "0"]] }));
+  expect(data.view().bids.map((r) => r.price)).toEqual(["2"]);
+  data.apply(frame(1, { bids: [], asks: [] }));
+  expect(data.view()).toEqual({
+    mid: null,
+    spread: null,
+    bids: [],
+    asks: [],
+    imbalance: 0,
+    maxTotal: 0,
+  });
+});
+test("rejects unsafe decimal collisions, malformed sizes and invalid projections", () => {
+  const data = new Book();
+  expect(() =>
+    data.apply(
+      frame(1, {
+        asks: [
+          ["9007199254740992", "1"],
+          ["9007199254740993", "3"],
+        ],
+      }),
+    ),
+  ).toThrow("precision");
+  for (const value of ["-1", "a", "1e-4", "0", "", "1."])
+    expect(() => data.view({ grouping: value })).toThrow();
+  for (const n of [0, -2, NaN, 1.1]) expect(() => data.view({ levels: n })).toThrow();
+  expect(() => setup({ depthLimit: 0 })).toThrow();
+  expect(() => setup({ intervalMs: 0 })).toThrow();
+  expect(() => setup({ staleMs: 0 })).toThrow();
+  const { book, start, send } = setup();
+  start();
+  send(frame(1));
+  send(frame(2, { asks: [["1", "-2"]] }));
+  expect(book.getSnapshot().status).toMatchObject({
+    state: "resyncing",
+    error: { code: "invalid" },
+  });
+  expect(book.getView().bids).toEqual([]);
+});
