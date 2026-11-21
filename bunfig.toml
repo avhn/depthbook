@@ -1,6 +1,9 @@
 [install]
 minimumReleaseAge = 1209600
 
+[test]
+preload = ["./tests/setup.ts"]
+
 [lint]
 ignorePatterns = ["dist/**", "site/dist/**"]
 
