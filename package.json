@@ -30,11 +30,21 @@
   "packageManager": "bun@1.5.0",
   "type": "module",
   "sideEffects": false,
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/bun": "1.4.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "fast-check": "4.11.0"
+    "fast-check": "4.11.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "scripts": {
     "typecheck": "bun check",
