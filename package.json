@@ -30,6 +30,42 @@
   "packageManager": "bun@1.5.0",
   "type": "module",
   "sideEffects": false,
+  "files": [
+    "dist",
+    "docs",
+    "llms.txt"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./binance": {
+      "types": "./dist/binance.d.ts",
+      "import": "./dist/binance.js"
+    },
+    "./okx": {
+      "types": "./dist/okx.d.ts",
+      "import": "./dist/okx.js"
+    },
+    "./coinbase": {
+      "types": "./dist/coinbase.d.ts",
+      "import": "./dist/coinbase.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./react/styles.css": {
+      "types": "./dist/styles.css.d.ts",
+      "default": "./dist/styles.css"
+    }
+  },
   "peerDependencies": {
     "react": ">=18"
   },
@@ -54,6 +90,7 @@
     "typecheck": "bun check",
     "lint": "bun lint --no-script --type-aware --max-warnings 0",
     "format": "bun fmt",
-    "format:check": "bun fmt --check"
+    "format:check": "bun fmt --check",
+    "build": "bun build --root ./src src/*.ts src/*.tsx --no-bundle --dts --outdir dist && cp src/assets/styles.css src/assets/styles.css.d.ts dist/"
   }
 }
