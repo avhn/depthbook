@@ -20,6 +20,8 @@
     "binance",
     "okx",
     "coinbase",
+    "kraken",
+    "bybit",
     "crypto",
     "trading",
     "react",
@@ -52,6 +54,14 @@
     "./coinbase": {
       "types": "./dist/coinbase.d.ts",
       "import": "./dist/coinbase.js"
+    },
+    "./kraken": {
+      "types": "./dist/kraken.d.ts",
+      "import": "./dist/kraken.js"
+    },
+    "./bybit": {
+      "types": "./dist/bybit.d.ts",
+      "import": "./dist/bybit.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",

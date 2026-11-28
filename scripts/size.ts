@@ -4,6 +4,8 @@ const budgets = {
   binance: 1600,
   okx: 1900,
   coinbase: 1600,
+  kraken: 1900,
+  bybit: 1600,
   testing: 2200,
   react: 8000,
 };
