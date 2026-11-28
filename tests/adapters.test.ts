@@ -1,0 +1,218 @@
+import { expect, test } from "bun:test";
+import { createOrderBook, type OrderBookOptions, type Level } from "depthbook";
+import { binance } from "depthbook/binance";
+import { okx, okxChecksum } from "depthbook/okx";
+import { coinbase } from "depthbook/coinbase";
+import { createReplay } from "depthbook/testing";
+import { clock } from "./helper.js";
+import { kraken } from "depthbook/kraken";
+
+test("Kraken refuses to reconstruct raw decimal text without reviver source", () => {
+  const replay = createReplay();
+  const book = createOrderBook({
+    adapter: kraken,
+    symbol: "BTC/USD",
+    scheduler: clock().scheduler,
+    transport: replay.transport,
+  });
+  const parse = JSON.parse;
+  try {
+    // Model a pre-context runtime: only key and value reach the reviver.
+    JSON.parse = (text, reviver): unknown =>
+      parse(
+        text,
+        reviver &&
+          function (this: unknown, key: string, value: unknown): unknown {
+            return reviver.call(this, key, value);
+          },
+      );
+    book.start();
+    replay.open();
+    replay.send(
+      '{"channel":"book","type":"snapshot","data":[{"symbol":"BTC/USD","bids":[{"price":12.50,"qty":2.00}],"asks":[],"checksum":0,"timestamp":"2026-01-01T00:00:00Z"}]}',
+    );
+  } finally {
+    JSON.parse = parse;
+  }
+  expect(book.getSnapshot().status).toMatchObject({
+    state: "resyncing",
+    error: { code: "invalid", message: "Kraken requires JSON.parse reviver source support" },
+  });
+  expect(book.getView().bids).toHaveLength(0);
+  book.close();
+});
+
+function recorded<S extends string, O extends object>(
+  options: OrderBookOptions<S, O>,
+  file: string,
+  seq: number,
+  bid: string,
+  ask: string,
+) {
+  test(`recorded ${file} converges`, async () => {
+    const fixture = (await Bun.file(`${import.meta.dir}/fixtures/${file}.json`).json()) as {
+      rest?: unknown;
+      messages: unknown[];
+    };
+    const replay = createReplay(fixture.rest);
+    const book = createOrderBook({
+      ...options,
+      transport: replay.transport,
+      scheduler: clock().scheduler,
+    });
+    book.start();
+    replay.open();
+    fixture.messages.forEach(replay.send);
+    await Promise.resolve();
+    expect(book.getSnapshot()).toMatchObject({
+      status: { state: "live" },
+      seq,
+      checksum: "unavailable",
+    });
+    expect(book.getView().bids[0]?.price).toBe(bid);
+    expect(book.getView().asks[0]?.price).toBe(ask);
+    book.close();
+  });
+}
+recorded(
+  { adapter: binance, symbol: "BTCUSDT" },
+  "binance-BTC",
+  105708276206,
+  "47025.86000000",
+  "47025.87000000",
+);
+recorded(
+  { adapter: binance, symbol: "ETHUSDT" },
+  "binance-ETH",
+  85605286008,
+  "1549.29000000",
+  "1549.30000000",
+);
+recorded({ adapter: okx, symbol: "BTC-USDT" }, "okx-BTC", 87753522496, "47023.9", "47024");
+recorded({ adapter: okx, symbol: "ETH-USDT" }, "okx-ETH", 79336901712, "1549.36", "1549.37");
+recorded({ adapter: coinbase, symbol: "BTC-USD" }, "coinbase-BTC", 6, "46993.25", "46993.26");
+recorded({ adapter: coinbase, symbol: "ETH-USD" }, "coinbase-ETH", 7, "1548.05", "1548.12");
+
+const bids: Level[] = [
+  ["3366.1", "7"],
+  ["3366", "6"],
+  ["3365.9", "5"],
+  ["3365.8", "4"],
+];
+const asks: Level[] = [
+  ["3366.8", "9"],
+  ["3368", "8"],
+  ["3372", "8"],
+  ["3373", "6"],
+];
+test("legacy OKX worked example interleaves both sides, including unequal lengths and top 25 cutoff", () => {
+  // Independent signed CRC32 values from zlib, not the adapter under test.
+  expect(okxChecksum(bids, asks)).toBe(-1737562028);
+  expect(okxChecksum(bids.slice(0, 1), asks)).toBe(-843843717);
+  const many = Array<Level>(26).fill(["1", "2"]);
+  expect(okxChecksum(many, asks)).toBe(okxChecksum(many.slice(0, 25), asks));
+});
+function okxSession() {
+  const replay = createReplay(),
+    time = clock();
+  const book = createOrderBook({
+    adapter: okx,
+    symbol: "BTC-USDT",
+    depthLimit: 1,
+    scheduler: time.scheduler,
+    transport: replay.transport,
+  });
+  book.start();
+  replay.open();
+  function send(prevSeqId: number, seqId: number, checksum = 0) {
+    const initial = prevSeqId === -1;
+    replay.send({
+      arg: { instId: "BTC-USDT", channel: "books" },
+      action: initial ? "snapshot" : "update",
+      data: [
+        {
+          prevSeqId,
+          seqId,
+          ts: "1000",
+          checksum,
+          bids: initial ? bids : [],
+          asks: initial ? asks : [],
+        },
+      ],
+    });
+  }
+  return { send, book, ...time };
+}
+test("checks raw depth beyond display limit and clears corrupt updates before notifying", () => {
+  const { book, send } = okxSession();
+  send(-1, 10, -1737562028);
+  expect(book.getSnapshot().checksum).toBe("verified");
+  expect(book.getView().asks).toHaveLength(1);
+  send(10, 11, 123);
+  expect(book.getSnapshot().status).toMatchObject({
+    state: "resyncing",
+    error: { code: "checksum" },
+  });
+  expect(book.getView().bids).toHaveLength(0);
+});
+test("OKX fixed zero, empty heartbeat, maintenance reset, gap and ping", () => {
+  const { book, send, advance } = okxSession();
+  send(-1, 10);
+  advance(15000);
+  send(10, 15);
+  send(15, 15);
+  send(15, 3);
+  send(3, 5);
+  expect(book.getSnapshot()).toMatchObject({
+    seq: 5,
+    checksum: "unavailable",
+    status: { state: "live" },
+  });
+  send(4, 6);
+  expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
+});
+test("Coinbase advances sequence for control messages, merges batched events and detects missing frames", () => {
+  const replay = createReplay();
+  const book = createOrderBook({
+    adapter: coinbase,
+    symbol: "BTC-USD",
+    scheduler: clock().scheduler,
+    transport: replay.transport,
+  });
+  book.start();
+  replay.open();
+  function send(seq: number, channel: string, events: unknown[] = []) {
+    replay.send({ sequence_num: seq, timestamp: "2026-01-01T00:00:00Z", channel, events });
+  }
+  function event(type: string, side: string) {
+    return {
+      type,
+      product_id: "BTC-USD",
+      updates: [{ side, price_level: "10", new_quantity: "1" }],
+    };
+  }
+  send(0, "subscriptions");
+  send(1, "l2_data", [event("snapshot", "bid"), event("update", "offer")]);
+  send(2, "heartbeats");
+  send(3, "subscriptions");
+  expect(book.getSnapshot().seq).toBe(3);
+  expect(book.getView().spread).toBe(0);
+  send(5, "l2_data", [event("update", "bid")]);
+  expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
+});
+test("malformed or misrouted market data fails closed", () => {
+  const b = binance.connect("ETHUSDT", { speed: 1000 });
+  expect(b.url.endsWith("@depth")).toBe(true);
+  expect(() => b.parse("[]")).toThrow();
+  expect(() => b.parse('{"s":"BTCUSDT"}')).toThrow();
+  expect(() => b.snapshot?.parse({ lastUpdateId: 1, bids: null, asks: [] })).toThrow();
+  expect(() => b.snapshot?.parse({ lastUpdateId: 1, bids: [[42, 2]], asks: [] })).toThrow();
+  expect(() => b.snapshot?.parse({ lastUpdateId: 2 ** 54, bids: [], asks: [] })).toThrow();
+  expect(okx.connect("BTC-USDT").parse("pong")).toEqual([]);
+  expect(() =>
+    okx.connect("BTC-USDT").parse('{"event":"error","msg":"invalid subscription"}'),
+  ).toThrow("invalid subscription");
+  expect(() =>
+    coinbase.connect("BTC-USD").parse('{"type":"error","message":"invalid product"}'),
+  ).toThrow("invalid product");
+});
