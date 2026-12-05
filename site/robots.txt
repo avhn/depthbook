@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /depthbook/
+Sitemap: https://avhn.github.io/depthbook/sitemap.xml

@@ -1,0 +1,16 @@
+# depthbook
+
+> Headless TypeScript level 2 order book engine for public exchange WebSocket feeds, with optional React hooks, ladders and depth charts.
+
+Use createOrderBook from depthbook with binance, okx, coinbase, kraken or bybit from the matching subpath. Kraken verifies a live unsigned CRC32 over the best 10 raw asks followed by bids and requires JSON.parse reviver context.source. Bybit uses increasing update IDs and authoritative replacement snapshots, not a checksum. Call start, check getSnapshot().status.state for live, read getView and call close on teardown. The core has no runtime dependencies. No private account data, credentials or order submission. For educational displays, not execution or financial infrastructure.
+
+## Guides
+
+- [Quickstart and FAQ](https://github.com/avhn/depthbook#readme)
+- [API](https://github.com/avhn/depthbook/blob/main/docs/api.md)
+- [Recipes for custom adapters, React, Next.js, testing and server-side use](https://github.com/avhn/depthbook/blob/main/docs/recipes.md)
+- [Synchronization and numeric limits](https://github.com/avhn/depthbook/blob/main/docs/architecture.md)
+- [Compatibility and usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md)
+- [Benchmarks](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md)
+- [Interactive demo](https://avhn.github.io/depthbook/)
+- [Agent guide](https://github.com/avhn/depthbook/blob/main/AGENTS.md)
