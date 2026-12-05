@@ -96,6 +96,7 @@
     "@types/react-dom": "19.3.0",
     "fast-check": "4.11.0",
     "happy-dom": "21.0.4",
+    "playwright-core": "1.65.2",
     "publint": "0.3.25",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -106,6 +107,7 @@
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "build": "bun build --root ./src src/*.ts src/*.tsx --no-bundle --dts --outdir dist && cp src/assets/styles.css src/assets/styles.css.d.ts dist/",
+    "site:test": "bun scripts/browser.ts",
     "size": "bun scripts/size.ts",
     "site:dev": "bun site/index.html",
     "site:build": "bun build site/index.html --outdir site/dist --public-path /depthbook/ --minify --production && cp site/robots.txt site/sitemap.xml llms.txt site/dist/"
