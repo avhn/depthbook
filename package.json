@@ -106,6 +106,8 @@
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "build": "bun build --root ./src src/*.ts src/*.tsx --no-bundle --dts --outdir dist && cp src/assets/styles.css src/assets/styles.css.d.ts dist/",
-    "size": "bun scripts/size.ts"
+    "size": "bun scripts/size.ts",
+    "site:dev": "bun site/index.html",
+    "site:build": "bun build site/index.html --outdir site/dist --public-path /depthbook/ --minify --production && cp site/robots.txt site/sitemap.xml llms.txt site/dist/"
   }
 }

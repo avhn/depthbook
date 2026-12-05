@@ -1,0 +1,290 @@
+:root {
+  color-scheme: light;
+  --ink: #15202d;
+  --muted: #556475;
+  --line: #dee4e9;
+  --db-bid: #027555;
+  --db-ask: #b33148;
+  --db-muted: var(--muted);
+  --db-font-size: 13px;
+  color: var(--ink);
+  background: white;
+  font:
+    16px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p,
+dl,
+dd,
+pre {
+  margin: 0;
+}
+a {
+  color: inherit;
+  text-underline-offset: 4px;
+}
+a:hover {
+  text-decoration: underline;
+}
+a:focus-visible,
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 3px solid #3d69b5;
+  outline-offset: 4px;
+}
+.wrap {
+  width: min(1040px, 92%);
+  margin: auto;
+}
+header {
+  border-bottom: 1px solid var(--line);
+}
+.nav,
+.intro,
+.market,
+.legend,
+.wordmark,
+nav,
+.controls,
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.nav {
+  height: 70px;
+}
+.wordmark {
+  gap: 0.55rem;
+  font-size: 1.25rem;
+  font-weight: 720;
+  letter-spacing: -0.045em;
+}
+.wordmark svg {
+  color: var(--db-bid);
+}
+nav {
+  font-size: 0.88rem;
+  font-weight: 550;
+  gap: 1.6rem;
+}
+nav a {
+  text-decoration: none;
+}
+.intro {
+  padding: 3.2rem 0 2rem;
+  flex-wrap: wrap;
+}
+h1 {
+  font-size: clamp(2.1rem, 5vw, 3.15rem);
+  line-height: 1.12;
+  letter-spacing: -0.055em;
+}
+p {
+  margin-top: 0.45rem;
+  color: var(--muted);
+}
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+button,
+select {
+  background: #fff;
+  border: 1px solid #cad3da;
+  border-radius: 8px;
+  padding: 0.55rem 0.9rem;
+  font-weight: 550;
+  font-size: 0.875rem;
+  min-height: 40px;
+}
+button:hover {
+  background: #f5f8f9;
+}
+.switch {
+  padding: 4px;
+  background: #f1f4f6;
+  border-radius: 11px;
+  gap: 0;
+}
+.switch button {
+  border: 0;
+  background: transparent;
+  min-width: 80px;
+}
+.switch [aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #15202d25;
+}
+.controls {
+  gap: 1.5rem;
+  justify-content: flex-start;
+  align-items: flex-end;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+.controls label {
+  flex: 1;
+  min-width: 110px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+.controls strong {
+  float: right;
+  color: var(--ink);
+}
+.controls select,
+.controls input {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+  color: var(--ink);
+  height: 40px;
+  accent-color: var(--ink);
+}
+.board {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 6px 24px #16243506;
+  padding: 1.6rem;
+}
+.market h2,
+h2 {
+  font-size: 1.2rem;
+  letter-spacing: -0.03em;
+}
+small {
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.market small {
+  padding-left: 0.5rem;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: 1.4fr repeat(4, 1fr);
+  gap: 1rem;
+  margin: 1.3rem 0 1.8rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+dt,
+.legend,
+footer {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+dd {
+  font-weight: 600;
+  font-size: clamp(1rem, 2.5vw, 1.45rem);
+  letter-spacing: -0.03em;
+}
+.legend {
+  padding: 0.5rem 0 1rem;
+}
+.legend span:first-child {
+  color: var(--db-bid);
+}
+.legend span:last-child {
+  color: var(--db-ask);
+}
+.code {
+  display: grid;
+  grid-template-columns: 1fr 2.2fr;
+  gap: 1rem;
+  padding: 3rem 0;
+}
+.code p {
+  font-size: 0.9rem;
+}
+pre {
+  background: #f5f7f9;
+  padding: 1.25rem;
+  border-radius: 12px;
+  white-space: pre;
+  overflow-x: auto;
+  min-width: 0;
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+}
+.warning {
+  background: #fff6de;
+  color: #713e04;
+  padding: 1rem;
+  border-radius: 8px;
+}
+footer {
+  padding: 1.5rem 0 3rem;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 760px) {
+  .nav {
+    height: 60px;
+  }
+  nav {
+    gap: 0.8rem;
+    font-size: 0.8rem;
+  }
+  .intro {
+    padding: 2rem 0 1.5rem;
+  }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+  .controls button {
+    grid-column: 1/-1;
+  }
+  .metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .metrics div:first-child {
+    grid-column: span 2;
+  }
+  .board {
+    padding: 1rem;
+  }
+  .code {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 2rem 0;
+  }
+  .market h2 {
+    font-size: 1rem;
+  }
+  .legend,
+  dt {
+    font-size: 0.74rem;
+  }
+  .wordmark {
+    font-size: 1.1rem;
+  }
+  .db-ladder {
+    --db-font-size: 12px;
+  }
+  .market small {
+    display: block;
+    padding: 0;
+  }
+}
