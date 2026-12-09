@@ -248,7 +248,14 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     }
     guard(() => {
       const feed = adapter.connect(symbol, adapterOptions);
-      const ws = (socket = (transport.socket ?? open)(feed.url));
+      if (!current()) return;
+      const ws = (transport.socket ?? open)(feed.url);
+      // A synchronous close inside the factory ran before it could return this socket.
+      if (!current()) {
+        ws.close();
+        return;
+      }
+      socket = ws;
       arm();
       ws.onerror = () => fail(new BookError("transport", `${adapter.name} socket error`));
       ws.onclose = () => fail(new BookError("transport", `${adapter.name} socket closed`));
@@ -256,6 +263,10 @@ export function createOrderBook<S extends string, O extends object = Record<stri
         guard(() => {
           publish({ status: { state: "buffering" } });
           if (!current()) return;
+          // send() can deliver a complete snapshot before returning.
+          publish({ status: { state: "snapshot" } });
+          if (!current()) return;
+          arm();
           for (const text of feed.subscribe ?? []) {
             ws.send(text);
             if (!current()) return;
@@ -273,9 +284,6 @@ export function createOrderBook<S extends string, O extends object = Record<stri
             };
             beat();
           }
-          publish({ status: { state: "snapshot" } });
-          if (!current()) return;
-          arm();
           const rest = feed.snapshot;
           if (rest)
             void (transport.fetch ?? load)(rest.url, abort.signal).then(

@@ -3,6 +3,7 @@ import { createOrderBook, type Socket, type SyncStatus } from "depthbook";
 import { okx, okxChecksum } from "depthbook/okx";
 import { binance } from "depthbook/binance";
 import { coinbase } from "depthbook/coinbase";
+import { bybit } from "depthbook/bybit";
 import { adapter, clock, frame, setup } from "./helper.js";
 
 function envelope(ts: unknown, initial = true) {
@@ -24,6 +25,68 @@ function envelope(ts: unknown, initial = true) {
 function socket(): Socket {
   return { onopen: null, onclose: null, onerror: null, onmessage: null, send() {}, close() {} };
 }
+test("a synchronous Bybit subscription snapshot stays live without another frame", () => {
+  const ws = socket(),
+    time = clock(),
+    states: string[] = [];
+  ws.send = () =>
+    ws.onmessage?.({
+      data: JSON.stringify({
+        topic: "orderbook.50.BTCUSDT",
+        type: "snapshot",
+        ts: 1000,
+        data: { s: "BTCUSDT", u: 1, seq: 20, b: [["10", "2"]], a: [["11", "3"]] },
+      }),
+    });
+  const book = createOrderBook({
+    adapter: bybit,
+    symbol: "BTCUSDT",
+    transport: { socket: () => ws },
+    scheduler: time.scheduler,
+  });
+  book.on("status", (status) => states.push(status.state));
+  book.start();
+  ws.onopen?.();
+  time.advance(16);
+  expect(states).toEqual(["connecting", "buffering", "snapshot", "replaying", "live"]);
+  expect(book.getSnapshot()).toMatchObject({ seq: 1, updates: 1, status: { state: "live" } });
+  expect(book.getView().bids[0]?.size).toBe("2");
+  book.close();
+  time.advance(16);
+  expect(time.tasks.size).toBe(0);
+});
+for (const stage of ["adapter", "socket"])
+  test(`closing during ${stage} creation leaves no orphan socket or timer`, () => {
+    const ws = socket();
+    let created = 0,
+      closed = 0;
+    ws.close = () => {
+      closed++;
+    };
+    const { book, advance, tasks } = setup({
+      adapter: {
+        ...adapter,
+        connect: (symbol) => {
+          if (stage === "adapter") book.close();
+          return adapter.connect(symbol);
+        },
+      },
+      transport: {
+        socket: () => {
+          created++;
+          if (stage === "socket") book.close();
+          return ws;
+        },
+      },
+    });
+    book.start();
+    advance(16);
+    expect(book.getSnapshot().status.state).toBe("closed");
+    expect(created).toBe(stage === "adapter" ? 0 : 1);
+    expect(closed).toBe(created);
+    expect([ws.onopen, ws.onmessage, ws.onerror, ws.onclose]).toEqual([null, null, null, null]);
+    expect(tasks.size).toBe(0);
+  });
 test("checksum code sees only committed depth and cancellation sees an invalidated book", () => {
   const ws = socket(),
     observed: unknown[] = [];
