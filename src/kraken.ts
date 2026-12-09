@@ -1,5 +1,5 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, string } from "./wire.js";
+import { array, integer, invalid, object, rfc3339, string } from "./wire.js";
 
 /** Kraken v2 spot pair, with BTC rather than XBT.
  * @example const symbol: KrakenSymbol = 'BTC/USD';
@@ -101,10 +101,7 @@ export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
         const data = array(m.data),
           item = object(data[0]);
         if (data.length !== 1 || item.symbol !== symbol) invalid();
-        const timestamp = string(item.timestamp);
-        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp))
-          invalid("Invalid Kraken timestamp");
-        const ts = integer(Date.parse(timestamp)),
+        const ts = rfc3339(item.timestamp),
           checksum = integer(item.checksum);
         if (checksum < 0 || checksum > 0xffffffff) invalid("Invalid Kraken checksum");
         const bids = levels(item.bids),

@@ -25,6 +25,24 @@ export function integer(value: unknown) {
     ? value
     : invalid("Invalid integer");
 }
+const monthDays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const timestamp =
+  /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+
+export function rfc3339(value: unknown): number {
+  const text = string(value);
+  const match = timestamp.exec(text);
+  if (!match) invalid("Invalid RFC 3339 timestamp");
+  // Validate the original calendar date before Date.parse normalizes it or applies the offset.
+  const year = Number(match[1]),
+    month = Number(match[2]),
+    day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lastDay = month === 2 && leap ? 29 : (monthDays[month - 1] ?? 0);
+  if (day < 1 || day > lastDay) invalid("Invalid calendar date");
+  return integer(Date.parse(text));
+}
+
 export function levels(value: unknown): Level[] {
   return array(value).map((row) => {
     const [price, size] = array(row);

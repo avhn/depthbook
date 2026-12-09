@@ -1,5 +1,5 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, parse, string } from "./wire.js";
+import { array, integer, invalid, object, parse, rfc3339, string } from "./wire.js";
 
 /** Coinbase Advanced Trade product ID.
  * @example const symbol: CoinbaseSymbol = 'BTC-USD';
@@ -21,12 +21,8 @@ export const coinbase = defineAdapter<CoinbaseSymbol>({
       parse(text) {
         const m = parse(text);
         if (m.type === "error") invalid(String(m.message));
-        const timestamp = string(m.timestamp);
-        // Date.parse alone accepts bare years and browser-specific local formats.
-        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp))
-          invalid("Invalid Coinbase timestamp");
         const seq = integer(m.sequence_num),
-          ts = integer(Date.parse(timestamp));
+          ts = rfc3339(m.timestamp);
         const bids: Level[] = [],
           asks: Level[] = [];
         if (m.channel === "subscriptions" || m.channel === "heartbeats")
