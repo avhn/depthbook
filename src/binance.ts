@@ -21,9 +21,10 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
   sequence(previous, { firstSeq, seq }, first) {
     if (first && seq <= previous) return "drop";
     if (firstSeq === undefined || firstSeq > seq) return "gap";
-    return (first ? firstSeq <= previous + 1 : firstSeq === previous + 1) && previous + 1 <= seq
-      ? "apply"
-      : "gap";
+    // Only the first uncovered range may overlap the REST snapshot.
+    const next = previous + 1;
+    const validStart = first ? firstSeq <= next : firstSeq === next;
+    return validStart && next <= seq ? "apply" : "gap";
   },
   connect(symbol, { speed = 100, limit = 1000 } = {}) {
     if (!/^[A-Z0-9]+$/.test(symbol)) invalid("Invalid Binance symbol");
@@ -43,13 +44,20 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
         },
       },
       parse(text) {
-        const m = parse(text);
-        if (m.e !== "depthUpdate" || m.s !== symbol) invalid();
-        const firstSeq = integer(m.U),
-          seq = integer(m.u);
+        const message = parse(text);
+        if (message.e !== "depthUpdate" || message.s !== symbol) invalid();
+        const firstSeq = integer(message.U);
+        const seq = integer(message.u);
         if (firstSeq < 0 || firstSeq > seq) invalid();
         return [
-          { kind: "delta", firstSeq, seq, ts: integer(m.E), bids: levels(m.b), asks: levels(m.a) },
+          {
+            kind: "delta",
+            firstSeq,
+            seq,
+            ts: integer(message.E),
+            bids: levels(message.b),
+            asks: levels(message.a),
+          },
         ];
       },
     };

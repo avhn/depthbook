@@ -3,10 +3,12 @@ import { BookError, type Level } from "./types.js";
 export function invalid(message = "Malformed public market data"): never {
   throw new BookError("invalid", message);
 }
+
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   return value as Record<string, unknown>;
 }
+
 export function parse(text: string) {
   try {
     return object(JSON.parse(text));
@@ -14,17 +16,22 @@ export function parse(text: string) {
     return invalid("Expected a JSON object");
   }
 }
+
 export function array(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : invalid();
+  if (!Array.isArray(value)) invalid();
+  return value;
 }
+
 export function string(value: unknown) {
-  return typeof value === "string" ? value : invalid();
+  if (typeof value !== "string") invalid();
+  return value;
 }
+
 export function integer(value: unknown) {
-  return typeof value === "number" && Number.isSafeInteger(value)
-    ? value
-    : invalid("Invalid integer");
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) invalid("Invalid integer");
+  return value;
 }
+
 const monthDays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const timestamp =
   /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
@@ -34,11 +41,11 @@ export function rfc3339(value: unknown): number {
   const match = timestamp.exec(text);
   if (!match) invalid("Invalid RFC 3339 timestamp");
   // Validate the original calendar date before Date.parse normalizes it or applies the offset.
-  const year = Number(match[1]),
-    month = Number(match[2]),
-    day = Number(match[3]);
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const lastDay = month === 2 && leap ? 29 : (monthDays[month - 1] ?? 0);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lastDay = month === 2 && leapYear ? 29 : (monthDays[month - 1] ?? 0);
   if (day < 1 || day > lastDay) invalid("Invalid calendar date");
   return integer(Date.parse(text));
 }

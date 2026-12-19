@@ -14,28 +14,37 @@ export interface BybitOptions {
 }
 
 function unsigned(value: unknown) {
-  const n = integer(typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value);
-  if (n < 0) invalid();
-  return n;
+  const parsed = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  const result = integer(parsed);
+  if (result < 0) invalid();
+  return result;
 }
+
 function decimal(value: unknown) {
   const raw = string(value);
   if (raw.length > 100 || !/^\d+(?:\.\d+)?$/.test(raw)) invalid("Invalid decimal level");
   return raw;
 }
+
 // The engine accepts one initial snapshot. Encode later snapshots as one absolute
 // delta, deleting the entire previous side before installing the new rows.
-function side(value: unknown, previous: Map<number, string>, snapshot: boolean, depth: number) {
+function parseSide(
+  value: unknown,
+  previous: Map<number, string>,
+  snapshot: boolean,
+  depth: number,
+) {
   const prices = snapshot ? new Map<number, string>() : new Map(previous);
   const rows: Level[] = snapshot ? Array.from(previous.values(), (price) => [price, "0"]) : [];
   for (const row of array(value)) {
     const pair = array(row);
     if (pair.length !== 2) invalid();
-    const price = decimal(pair[0]),
-      size = decimal(pair[1]);
-    if (!Number(price)) invalid();
-    if (Number(size)) prices.set(Number(price), price);
-    else prices.delete(Number(price));
+    const price = decimal(pair[0]);
+    const size = decimal(pair[1]);
+    const key = Number(price);
+    if (!key) invalid();
+    if (Number(size)) prices.set(key, price);
+    else prices.delete(key);
     rows.push([price, size]);
   }
   if (prices.size > depth) invalid("Bybit depth exceeded");
@@ -60,33 +69,38 @@ export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
     if (!/^[A-Z0-9]+$/.test(symbol)) invalid("Invalid Bybit symbol");
     if (![1, 50, 200, 1000].includes(depth)) invalid("Invalid Bybit depth");
     const topic = `orderbook.${depth}.${symbol}`;
-    let bidPrices = new Map<number, string>(),
-      askPrices = new Map<number, string>(),
-      previous = 0;
+    let bidPrices = new Map<number, string>();
+    let askPrices = new Map<number, string>();
+    let previousId = 0;
     return {
       url: "wss://stream.bybit.com/v5/public/spot",
       subscribe: [JSON.stringify({ op: "subscribe", args: [topic] })],
       ping: JSON.stringify({ op: "ping" }),
       parse(text) {
-        const m = parse(text);
-        if (m.success === false) invalid(String(m.ret_msg));
-        if (m.success === true && (m.op === "subscribe" || m.op === "ping")) return [];
-        if (m.topic !== topic || (m.type !== "snapshot" && m.type !== "delta")) invalid();
-        const data = object(m.data),
-          snapshot = m.type === "snapshot";
+        const message = parse(text);
+        if (message.success === false) invalid(String(message.ret_msg));
+        if (message.success === true && (message.op === "subscribe" || message.op === "ping")) {
+          return [];
+        }
+        if (message.topic !== topic) invalid();
+        if (message.type !== "snapshot" && message.type !== "delta") invalid();
+        const data = object(message.data);
+        const snapshot = message.type === "snapshot";
         if (data.s !== symbol || (depth === 1 && !snapshot)) invalid();
-        const seq = unsigned(data.u),
-          ts = unsigned(m.ts);
+        const seq = unsigned(data.u);
+        const ts = unsigned(message.ts);
         if (!seq || (seq === 1 && !snapshot)) invalid();
         unsigned(data.seq); // Cross sequence compares depths, not successive messages.
-        if (m.cts !== undefined) unsigned(m.cts);
-        const bids = side(data.b, bidPrices, snapshot, depth),
-          asks = side(data.a, askPrices, snapshot, depth);
-        const replace = snapshot && previous !== 0;
-        if (snapshot || (previous !== 0 && seq > previous)) {
+        if (message.cts !== undefined) unsigned(message.cts);
+
+        const bids = parseSide(data.b, bidPrices, snapshot, depth);
+        const asks = parseSide(data.a, askPrices, snapshot, depth);
+        const replace = snapshot && previousId !== 0;
+        // Duplicates and regressions must not affect the next replacement snapshot.
+        if (snapshot || (previousId !== 0 && seq > previousId)) {
           bidPrices = bids.prices;
           askPrices = asks.prices;
-          previous = seq;
+          previousId = seq;
         }
         return [
           {

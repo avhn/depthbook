@@ -9,6 +9,7 @@ import {
   type BookSnapshot,
   type SyncStatus,
   type Frame,
+  type Feed,
   type Cancel,
   type Socket,
 } from "./types.js";
@@ -27,6 +28,7 @@ function after(ms: number, run: () => void) {
   const handle = setTimeout(run, ms);
   return () => clearTimeout(handle);
 }
+
 const defaults: Scheduler = {
   after,
   random: Math.random,
@@ -36,61 +38,89 @@ const defaults: Scheduler = {
     return () => cancelAnimationFrame(handle);
   },
 };
+
 async function load(url: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(url, { signal, credentials: "omit" });
   if (!response.ok) throw new BookError("transport", `Snapshot HTTP ${response.status}`);
   return response.json();
 }
+
 function open(url: string): Socket {
-  const ws = new WebSocket(url);
+  const native = new WebSocket(url);
   const socket: Socket = {
     onopen: null,
     onmessage: null,
     onerror: null,
     onclose: null,
-    send: (text) => ws.send(text),
-    close: () => ws.close(),
+    send: (text) => native.send(text),
+    close: () => native.close(),
   };
-  ws.onopen = () => socket.onopen?.();
-  ws.onmessage = (event) => socket.onmessage?.(event);
-  ws.onerror = () => socket.onerror?.();
-  ws.onclose = () => socket.onclose?.();
+  native.onopen = () => socket.onopen?.();
+  native.onmessage = (event) => socket.onmessage?.(event);
+  native.onerror = () => socket.onerror?.();
+  native.onclose = () => socket.onclose?.();
   return socket;
 }
-function events(status: () => SyncStatus) {
+
+function createNotifications(read: () => BookSnapshot, scheduler: Scheduler, intervalMs?: number) {
   const listeners: { [K in keyof BookEvents]: Set<(payload: BookEvents[K]) => void> } = {
     status: new Set(),
     error: new Set(),
     update: new Set(),
     resync: new Set(),
   };
+  let pendingUpdate: Cancel | undefined;
+
   function emit<K extends keyof BookEvents>(key: K, payload: BookEvents[K]) {
-    for (const fn of [...listeners[key]]) {
+    for (const listener of [...listeners[key]]) {
       // A prior listener can synchronously close or restart the book.
-      if ((key === "status" || key === "resync") && payload !== status()) break;
+      if ((key === "status" || key === "resync") && payload !== read().status) break;
       try {
-        fn(payload);
+        listener(payload);
       } catch (cause) {
-        if (key !== "error")
+        if (key !== "error") {
           emit("error", new BookError("listener", `Failed ${key} listener`, { cause }));
+        }
       }
     }
   }
-  const off: OrderBook["off"] = (key, fn) => {
+
+  function flushUpdate() {
+    pendingUpdate = undefined;
+    emit("update", read());
+  }
+
+  function notify(status?: SyncStatus) {
+    // Coalesce renders, not transitions. The queued callback reads the latest snapshot.
+    pendingUpdate ??=
+      intervalMs === undefined
+        ? scheduler.frame(flushUpdate)
+        : scheduler.after(intervalMs, flushUpdate);
+    if (status) emit("status", status);
+  }
+
+  const off: OrderBook["off"] = (key, listener) => {
     const remove = () => {
-      listeners[key].delete(fn);
+      listeners[key].delete(listener);
     };
     remove();
     return remove;
   };
-  const on: OrderBook["on"] = (key, fn) => {
-    listeners[key].add(fn);
+  const on: OrderBook["on"] = (key, listener) => {
+    listeners[key].add(listener);
     return () => {
-      off(key, fn);
+      off(key, listener);
     };
   };
-  return { emit, on, off };
+  return { emit, notify, on, off };
 }
+
+function connectionError(cause: unknown) {
+  if (cause instanceof BookError) return cause;
+  const message = cause instanceof Error ? cause.message : "Connection failed";
+  return new BookError("transport", message, { cause });
+}
+
 const empty = { seq: null, ts: null, checksum: "unavailable" } as const;
 
 /** Create an idle book. Calling start opens a connection; close cancels all retries.
@@ -113,19 +143,17 @@ export function createOrderBook<S extends string, O extends object = Record<stri
   if (intervalMs !== undefined) positive(intervalMs);
   if (depthLimit !== undefined) positive(depthLimit);
   if (adapter.feedDepth !== undefined) positive(adapter.feedDepth);
-  const { emit, on, off } = events(() => state.status);
+
   // Keep unbridged or partially replayed data out of render paths, even for synchronous readers.
-  const pending = new Book();
+  const emptyBook = new Book();
   let data = new Book(depthLimit, adapter.feedDepth);
   let state: BookSnapshot = { version: 0, status: { state: "idle" }, updates: 0, ...empty };
-  let cancelFrame: Cancel | undefined, cancelConnection: Cancel | undefined;
-  let generation = 0,
-    attempt = 0,
-    running = false;
-  function notify() {
-    cancelFrame = undefined;
-    emit("update", state);
-  }
+  const { emit, notify, on, off } = createNotifications(() => state, scheduler, intervalMs);
+  let cancelConnection: Cancel | undefined;
+  let generation = 0;
+  let attempt = 0;
+  let running = false;
+
   function publish(change: Partial<BookSnapshot>, cancel?: Cancel) {
     state = { ...state, ...change, version: state.version + 1 };
     // Cancellation may synchronously read the book or start another transition.
@@ -134,88 +162,66 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     } catch (cause) {
       emit("error", new BookError("transport", "Failed to close socket", { cause }));
     }
-    cancelFrame ??=
-      intervalMs === undefined ? scheduler.frame(notify) : scheduler.after(intervalMs, notify);
-    if (change.status) emit("status", change.status);
+    notify(change.status);
   }
+
   function reset(status: SyncStatus) {
+    // Invalidate callbacks before closing the socket or aborting a pending snapshot.
     generation++;
     const cancel = cancelConnection;
     cancelConnection = undefined;
     data = new Book(depthLimit, adapter.feedDepth);
     publish({ ...empty, status }, cancel);
   }
-  function connect() {
-    const id = ++generation;
-    const current = () => generation === id;
-    publish({ status: { state: "connecting" } });
-    if (!current()) return;
-    const abort = new AbortController();
-    let socket: Socket | undefined, watchdog: Cancel | undefined, ping: Cancel | undefined;
-    cancelConnection = () => {
-      watchdog?.();
-      ping?.();
-      abort.abort();
-      socket?.close();
-    };
-    function fail(cause: unknown) {
-      if (!current()) return;
-      const error =
-        cause instanceof BookError
-          ? cause
-          : new BookError(
-              "transport",
-              cause instanceof Error ? cause.message : "Connection failed",
-              { cause },
-            );
-      reset({ state: error.code === "stale" ? "stale" : "error", error });
-      emit("error", error);
-      if (!running || generation !== id + 1) return;
-      const delay = Math.round(
-        Math.min(30000, 500 * 2 ** attempt) * (0.5 + scheduler.random() / 2),
-      );
-      const status = { state: "resyncing", error, attempt: ++attempt, delay } as const;
-      cancelConnection = scheduler.after(delay, () => {
-        if (running && generation === id + 1) connect();
-      });
-      publish({ status });
-      if (generation === id + 1) emit("resync", status);
-    }
-    function guard(run: () => void) {
-      if (current())
-        try {
-          run();
-        } catch (error) {
-          fail(error);
-        }
-    }
-    function arm() {
-      watchdog?.();
-      watchdog = scheduler.after(staleMs, () =>
-        fail(new BookError("stale", "Market data timed out")),
-      );
-    }
-    let first = true;
+
+  function scheduleRetry(error: BookError, retryGeneration: number) {
+    if (!running || generation !== retryGeneration) return;
+    const maxDelay = Math.min(30000, 500 * 2 ** attempt);
+    const delay = Math.round(maxDelay * (0.5 + scheduler.random() / 2));
+    const status = { state: "resyncing", error, attempt: ++attempt, delay } as const;
+    cancelConnection = scheduler.after(delay, () => {
+      if (running && generation === retryGeneration) connect();
+    });
+    publish({ status });
+    if (generation === retryGeneration) emit("resync", status);
+  }
+
+  function createFrameHandler(isCurrent: () => boolean, markLive: () => void) {
     const buffered: Frame[] = [];
-    function apply(frame: Frame) {
-      if (!Number.isSafeInteger(frame.seq) || frame.seq < 0 || !Number.isFinite(frame.ts))
+    let awaitingFirstDelta = true;
+
+    // Returns true to apply the frame and false to drop a stale delta. Throws on a gap or bad
+    // metadata, and clears awaitingFirstDelta once the snapshot bridge is crossed.
+    function checkSequence(frame: Frame) {
+      if (!Number.isSafeInteger(frame.seq) || frame.seq < 0 || !Number.isFinite(frame.ts)) {
         throw new BookError("invalid", "Invalid sequence or timestamp");
-      if (frame.kind === "delta") {
-        const verdict = state.seq === null ? "gap" : adapter.sequence(state.seq, frame, first);
-        if (verdict === "drop") return;
-        if (verdict !== "apply")
-          throw new BookError("gap", `Sequence discontinuity: ${state.seq} to ${frame.seq}`);
-        first = false;
-      } else if (state.seq !== null) throw new BookError("gap", "Unexpected replacement snapshot");
-      if (!current()) return;
+      }
+      if (frame.kind !== "delta") {
+        if (state.seq !== null) throw new BookError("gap", "Unexpected replacement snapshot");
+        return true;
+      }
+      const verdict =
+        state.seq === null ? "gap" : adapter.sequence(state.seq, frame, awaitingFirstDelta);
+      if (verdict === "drop") return false;
+      if (verdict !== "apply") {
+        throw new BookError("gap", `Sequence discontinuity: ${state.seq} to ${frame.seq}`);
+      }
+      awaitingFirstDelta = false;
+      return true;
+    }
+
+    function apply(frame: Frame) {
+      if (!checkSequence(frame) || !isCurrent()) return;
+      // A checksum callback can read the book. Keep unverified changes private until it returns.
       const candidate = frame.checksum === undefined ? data : data.copy();
       candidate.apply(frame);
       if (
         frame.checksum !== undefined &&
         (!adapter.checksum || candidate.checksum(adapter.checksum) !== frame.checksum)
-      )
+      ) {
         throw new BookError("checksum", `Checksum mismatch at ${frame.seq}`);
-      if (!current()) return;
+      }
+      if (!isCurrent()) return;
       data = candidate;
       publish({
         seq: frame.seq,
@@ -224,97 +230,152 @@ export function createOrderBook<S extends string, O extends object = Record<stri
         checksum: frame.checksum === undefined ? "unavailable" : "verified",
       });
     }
-    function live() {
+
+    function replay(frame: Frame, source: "rest" | "socket") {
+      if (frame.kind !== "snapshot" || state.seq !== null) {
+        throw new BookError("gap", "Expected one initial snapshot");
+      }
+      apply(frame);
+      if (!isCurrent()) return;
+      publish({ status: { state: "replaying" } });
+      if (!isCurrent()) return;
+      for (const delta of buffered) {
+        apply(delta);
+        if (!isCurrent()) return;
+      }
+      buffered.length = 0;
+      // Covered deltas do not bridge a REST snapshot. Wait for one that spans the boundary.
+      if (source === "socket" || !awaitingFirstDelta) markLive();
+    }
+
+    function receive(feed: Feed, text: unknown) {
+      if (typeof text !== "string") throw new BookError("invalid", "Expected a text frame");
+      for (const frame of feed.parse(text)) {
+        if (!isCurrent()) return;
+        if (feed.snapshot && state.seq === null) {
+          if (frame.kind !== "delta" || buffered.length >= 4096) {
+            throw new BookError("gap", "Invalid snapshot buffer");
+          }
+          buffered.push(frame);
+        } else if (frame.kind === "snapshot") {
+          replay(frame, "socket");
+        } else {
+          // Dropped deltas must not refresh the data watchdog.
+          const previousVersion = state.version;
+          apply(frame);
+          if (isCurrent() && state.version !== previousVersion) markLive();
+        }
+      }
+    }
+    return { receive, replay };
+  }
+
+  function connect() {
+    const connectionGeneration = ++generation;
+    const isCurrent = () => generation === connectionGeneration;
+    publish({ status: { state: "connecting" } });
+    if (!isCurrent()) return;
+
+    const abort = new AbortController();
+    let activeSocket: Socket | undefined;
+    let cancelWatchdog: Cancel | undefined;
+    let cancelPing: Cancel | undefined;
+    cancelConnection = () => {
+      cancelWatchdog?.();
+      cancelPing?.();
+      abort.abort();
+      activeSocket?.close();
+    };
+
+    function fail(cause: unknown) {
+      if (!isCurrent()) return;
+      const error = connectionError(cause);
+      reset({ state: error.code === "stale" ? "stale" : "error", error });
+      emit("error", error);
+      // Reset advances once. Any further change means a listener took over the lifecycle.
+      scheduleRetry(error, connectionGeneration + 1);
+    }
+
+    function guard(run: () => void) {
+      if (!isCurrent()) return;
+      try {
+        run();
+      } catch (error) {
+        fail(error);
+      }
+    }
+
+    function armWatchdog() {
+      cancelWatchdog?.();
+      cancelWatchdog = scheduler.after(staleMs, () =>
+        fail(new BookError("stale", "Market data timed out")),
+      );
+    }
+
+    function markLive() {
       if (state.status.state !== "live") {
         attempt = 0;
         publish({ status: { state: "live" } });
       }
-      if (current()) arm();
+      if (isCurrent()) armWatchdog();
     }
-    function snapshot(frame: Frame, bridge: boolean) {
-      if (frame.kind !== "snapshot" || state.seq !== null)
-        throw new BookError("gap", "Expected one initial snapshot");
-      apply(frame);
-      if (!current()) return;
-      publish({ status: { state: "replaying" } });
-      if (!current()) return;
-      for (const delta of buffered) {
-        apply(delta);
-        if (!current()) return;
+
+    const frames = createFrameHandler(isCurrent, markLive);
+
+    function schedulePing(socket: Socket, text: string) {
+      if (!isCurrent()) return;
+      const delay = Math.min(15000, Math.ceil(staleMs / 2));
+      cancelPing = scheduler.after(delay, () => guard(sendPing));
+      function sendPing() {
+        socket.send(text);
+        schedulePing(socket, text);
       }
-      buffered.length = 0;
-      // A REST snapshot is not live until an event actually spans the boundary.
-      if (!bridge || !first) live();
     }
+
+    function subscribe(feed: Feed, socket: Socket) {
+      publish({ status: { state: "buffering" } });
+      if (!isCurrent()) return;
+      // send() can deliver a complete snapshot before returning.
+      publish({ status: { state: "snapshot" } });
+      if (!isCurrent()) return;
+      armWatchdog();
+      for (const text of feed.subscribe ?? []) {
+        socket.send(text);
+        if (!isCurrent()) return;
+      }
+      if (feed.ping) schedulePing(socket, feed.ping);
+      const rest = feed.snapshot;
+      if (rest) {
+        void (transport.fetch ?? load)(rest.url, abort.signal).then(
+          (json) => guard(() => frames.replay(rest.parse(json), "rest")),
+          fail,
+        );
+      }
+    }
+
     guard(() => {
       const feed = adapter.connect(symbol, adapterOptions);
-      if (!current()) return;
-      const ws = (transport.socket ?? open)(feed.url);
+      if (!isCurrent()) return;
+      const socket = (transport.socket ?? open)(feed.url);
       // A synchronous close inside the factory ran before it could return this socket.
-      if (!current()) {
-        ws.close();
+      if (!isCurrent()) {
+        socket.close();
         return;
       }
-      socket = ws;
-      arm();
-      ws.onerror = () => fail(new BookError("transport", `${adapter.name} socket error`));
-      ws.onclose = () => fail(new BookError("transport", `${adapter.name} socket closed`));
-      ws.onopen = () =>
-        guard(() => {
-          publish({ status: { state: "buffering" } });
-          if (!current()) return;
-          // send() can deliver a complete snapshot before returning.
-          publish({ status: { state: "snapshot" } });
-          if (!current()) return;
-          arm();
-          for (const text of feed.subscribe ?? []) {
-            ws.send(text);
-            if (!current()) return;
-          }
-          if (feed.ping) {
-            const text = feed.ping;
-            const beat = () => {
-              if (!current()) return;
-              ping = scheduler.after(Math.min(15000, Math.ceil(staleMs / 2)), () =>
-                guard(() => {
-                  ws.send(text);
-                  if (current()) beat();
-                }),
-              );
-            };
-            beat();
-          }
-          const rest = feed.snapshot;
-          if (rest)
-            void (transport.fetch ?? load)(rest.url, abort.signal).then(
-              (json) => guard(() => snapshot(rest.parse(json), true)),
-              fail,
-            );
-        });
-      ws.onmessage = ({ data: text }) =>
-        guard(() => {
-          if (typeof text !== "string") throw new BookError("invalid", "Expected a text frame");
-          for (const frame of feed.parse(text)) {
-            if (!current()) return;
-            if (feed.snapshot && state.seq === null) {
-              if (frame.kind !== "delta" || buffered.length >= 4096)
-                throw new BookError("gap", "Invalid snapshot buffer");
-              buffered.push(frame);
-            } else if (frame.kind === "snapshot") snapshot(frame, false);
-            else {
-              const previous = state.version;
-              apply(frame);
-              if (current() && state.version !== previous) live();
-            }
-          }
-        });
+      activeSocket = socket;
+      armWatchdog();
+      socket.onerror = () => fail(new BookError("transport", `${adapter.name} socket error`));
+      socket.onclose = () => fail(new BookError("transport", `${adapter.name} socket closed`));
+      socket.onopen = () => guard(() => subscribe(feed, socket));
+      socket.onmessage = ({ data: text }) => guard(() => frames.receive(feed, text));
     });
   }
+
   return {
     on,
     off,
-    subscribe: (fn) => on("update", fn),
-    getView: (opts) => (state.status.state === "live" ? data : pending).view(opts),
+    subscribe: (listener) => on("update", listener),
+    getView: (viewOptions) => (state.status.state === "live" ? data : emptyBook).view(viewOptions),
     getSnapshot: () => state,
     start() {
       if (running) return;

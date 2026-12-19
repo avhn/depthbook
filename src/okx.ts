@@ -10,19 +10,41 @@ export type OkxSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
  */
 export function okxChecksum(bids: readonly Level[], asks: readonly Level[]): number {
   const fields: string[] = [];
-  for (let i = 0; i < 25; i++) {
-    const bid = bids[i],
-      ask = asks[i];
+  for (let index = 0; index < 25; index++) {
+    const bid = bids[index];
+    const ask = asks[index];
     if (bid) fields.push(...bid);
     if (ask) fields.push(...ask);
   }
   let crc = -1;
   for (const char of fields.join(":")) {
     crc ^= char.charCodeAt(0);
-    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    for (let bit = 0; bit < 8; bit++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
   }
   return ~crc;
 }
+
+function parseFrame(row: unknown, kind: "snapshot" | "delta") {
+  const item = object(row);
+  const prevSeq = integer(item.prevSeqId);
+  if (kind === "snapshot" && prevSeq !== -1) invalid();
+  // Since 2026-06-23 OKX publishes a fixed zero, not a valid integrity signal.
+  const checksum = item.checksum === undefined ? 0 : integer(item.checksum);
+  const timestamp = string(item.ts);
+  if (!/^\d+$/.test(timestamp)) invalid("Invalid millisecond timestamp");
+  return {
+    kind,
+    seq: integer(item.seqId),
+    prevSeq,
+    ts: integer(Number(timestamp)),
+    bids: levels(item.bids),
+    asks: levels(item.asks),
+    ...(checksum ? { checksum } : {}),
+  };
+}
+
 /** OKX books, including empty keepalives and documented sequence resets.
  * @example createOrderBook({adapter:okx,symbol:'ETH-USDT'});
  */
@@ -30,47 +52,28 @@ export const okx = defineAdapter<OkxSymbol>({
   name: "OKX",
   feedDepth: 400,
   checksum: okxChecksum,
-  sequence(previous, d) {
-    if (d.prevSeq !== previous || (d.seq === previous && (d.bids.length || d.asks.length)))
-      return "gap";
+  sequence(previous, delta) {
+    // Maintenance can lower the sequence. The predecessor link is authoritative.
+    if (delta.prevSeq !== previous) return "gap";
+    if (delta.seq === previous && (delta.bids.length || delta.asks.length)) return "gap";
     return "apply";
   },
   connect(symbol) {
-    const arg = { channel: "books", instId: symbol };
+    const subscription = { channel: "books", instId: symbol };
     return {
       url: "wss://ws.okx.com/ws/v5/public",
-      subscribe: [JSON.stringify({ op: "subscribe", args: [arg] })],
+      subscribe: [JSON.stringify({ op: "subscribe", args: [subscription] })],
       ping: "ping",
       parse(text) {
         if (text === "pong") return [];
-        const m = parse(text);
-        if (m.event === "subscribe" || m.event === "notice") return [];
-        if (m.event === "error") invalid(String(m.msg));
-        const target = object(m.arg);
-        if (
-          target.channel !== arg.channel ||
-          target.instId !== symbol ||
-          (m.action !== "snapshot" && m.action !== "update")
-        )
-          invalid();
-        return array(m.data).map((row) => {
-          const item = object(row),
-            prevSeq = integer(item.prevSeqId);
-          if (m.action === "snapshot" && prevSeq !== -1) invalid();
-          // Since 2026-06-23 OKX publishes a fixed zero, not a valid integrity signal.
-          const checksum = item.checksum === undefined ? 0 : integer(item.checksum);
-          const timestamp = string(item.ts);
-          if (!/^\d+$/.test(timestamp)) invalid("Invalid millisecond timestamp");
-          return {
-            kind: m.action === "snapshot" ? "snapshot" : "delta",
-            seq: integer(item.seqId),
-            prevSeq,
-            ts: integer(Number(timestamp)),
-            bids: levels(item.bids),
-            asks: levels(item.asks),
-            ...(checksum ? { checksum } : {}),
-          };
-        });
+        const message = parse(text);
+        if (message.event === "subscribe" || message.event === "notice") return [];
+        if (message.event === "error") invalid(String(message.msg));
+        const target = object(message.arg);
+        if (target.channel !== subscription.channel || target.instId !== symbol) invalid();
+        if (message.action !== "snapshot" && message.action !== "update") invalid();
+        const kind = message.action === "snapshot" ? "snapshot" : "delta";
+        return array(message.data).map((row) => parseFrame(row, kind));
       },
     };
   },

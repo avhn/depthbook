@@ -33,61 +33,65 @@ export type BookInput<S extends string = string, O extends object = Record<strin
  */
 export type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T;
 
+function shallowEqual(previous: object, next: object) {
+  if (Object.keys(previous).length !== Object.keys(next).length) return false;
+  return Object.keys(next).every(
+    (key) =>
+      Object.hasOwn(previous, key) && Object.is(Reflect.get(previous, key), Reflect.get(next, key)),
+  );
+}
+
 // Inline option literals should not cause a reconnect on every external store render.
 function useShallow<T extends object | undefined>(value: T): T {
   const cache = useRef(value);
-  const last = cache.current;
-  if (last === value) return last;
-  if (
-    last &&
-    value &&
-    Object.keys(last).length === Object.keys(value).length &&
-    Object.keys(value).every(
-      (key) =>
-        Object.hasOwn(last, key) && Object.is(Reflect.get(last, key), Reflect.get(value, key)),
-    )
-  )
-    return last;
+  const previous = cache.current;
+  if (previous === value) return previous;
+  if (previous && value && shallowEqual(previous, value)) return previous;
   cache.current = value;
   return value;
 }
-function useBook<S extends string, O extends object>(input: BookInput<S, O>) {
-  const external = "getView" in input ? input : undefined;
-  const config = "adapter" in input ? input : undefined;
-  const adapterOptions = useShallow(config?.adapterOptions);
-  // An inline callback must not restart a connection on its own store updates.
-  // Resolve the latest committed callbacks when opening the next connection.
+
+// An inline callback must not restart a connection on its own store updates.
+// Resolve the latest committed callbacks when opening the next connection.
+function useStableTransport(config: Pick<OrderBookOptions, "transport"> | undefined) {
   const callbacks = useRef(config?.transport);
   useEffect(() => {
     callbacks.current = config?.transport;
   }, [config?.transport]);
-  const socket = Boolean(config?.transport?.socket),
-    fetch = Boolean(config?.transport?.fetch);
-  const transport = useMemo<Transport>(
+  const hasSocket = Boolean(config?.transport?.socket);
+  const hasFetch = Boolean(config?.transport?.fetch);
+  return useMemo<Transport>(
     () => ({
-      ...(socket ? { socket: (url: string) => callbacks.current!.socket!(url) } : {}),
-      ...(fetch
+      ...(hasSocket ? { socket: (url: string) => callbacks.current!.socket!(url) } : {}),
+      ...(hasFetch
         ? { fetch: (url: string, signal: AbortSignal) => callbacks.current!.fetch!(url, signal) }
         : {}),
     }),
-    [socket, fetch],
+    [hasSocket, hasFetch],
   );
-  const stable = useShallow(
+}
+
+function useBook<S extends string, O extends object>(input: BookInput<S, O>) {
+  const external = "getView" in input ? input : undefined;
+  const config = "adapter" in input ? input : undefined;
+  const adapterOptions = useShallow(config?.adapterOptions);
+  const transport = useStableTransport(config);
+  const stableConfig = useShallow(
     config && {
       ...config,
       ...(adapterOptions ? { adapterOptions } : {}),
       transport,
     },
   );
-  const book = useMemo(() => external ?? createOrderBook(stable!), [external, stable]);
+  const book = useMemo(() => external ?? createOrderBook(stableConfig!), [external, stableConfig]);
   useEffect(() => {
-    if (!external) {
-      book.start();
-      return book.close;
-    }
+    if (external) return;
+    book.start();
+    return book.close;
   }, [book, external]);
   return book;
 }
+
 /** Subscribe to a projected view or selection. Supplying a book leaves start/close to its owner.
  * @example const mid = useOrderBook(book, {levels:5}, view=>view.mid);
  */
@@ -111,19 +115,21 @@ export function useOrderBook<S extends string, O extends object, T>(
   const book = useBook(input);
   const options = useShallow(viewOptions);
   const read = useMemo(() => {
-    let last: BookSnapshot | undefined, result: T | OrderBookView;
+    let previousSnapshot: BookSnapshot | undefined;
+    let result: T | OrderBookView;
     return () => {
       const snapshot = book.getSnapshot();
-      if (snapshot !== last) {
+      if (snapshot !== previousSnapshot) {
         const view = book.getView(options);
         result = selector ? selector(view, snapshot) : view;
-        last = snapshot;
+        previousSnapshot = snapshot;
       }
       return result;
     };
   }, [book, options, selector]);
   return useSyncExternalStore(book.subscribe, read, read);
 }
+
 /** Price-keyed ladder datum, including a normalized depth bar length.
  * @example const percent = row.fraction * 100;
  */
@@ -152,15 +158,18 @@ export interface LadderModel {
   readonly getRowProps: (row: LadderRow) => RowProps;
   readonly view: OrderBookView;
 }
+
 function getRowProps(row: LadderRow): RowProps {
   return { role: "row", "data-side": row.side, "data-price": row.price };
 }
+
 function rows(
   view: OrderBookView,
   side: LadderRow["side"],
   { formatPrice, formatSize }: LadderFormat,
 ): LadderRow[] {
-  return (side === "bid" ? view.bids : view.asks).map((row) => ({
+  const levels = side === "bid" ? view.bids : view.asks;
+  return levels.map((row) => ({
     ...row,
     side,
     key: `${side}:${row.price}`,
@@ -170,6 +179,7 @@ function rows(
     displayTotal: formatSize?.(row.total) ?? String(Number(row.total.toPrecision(8))),
   }));
 }
+
 /** Build accessible rows and prop getters without imposing layout or styling.
  * @example const {asks} = useOrderBookLadder(book,{grouping:'0.5'});
  */
@@ -180,10 +190,16 @@ export function useOrderBookLadder<
   const view = useOrderBook(input, options);
   const format = useShallow(options);
   return useMemo(
-    () => ({ view, bids: rows(view, "bid", format), asks: rows(view, "ask", format), getRowProps }),
+    () => ({
+      view,
+      bids: rows(view, "bid", format),
+      asks: rows(view, "ask", format),
+      getRowProps,
+    }),
     [view, format],
   );
 }
+
 /** View and fixed dimensions in CSS pixels for the virtualized tables.
  * @example const props: LadderProps = {view,height:320,rowHeight:28};
  */
@@ -192,15 +208,16 @@ export interface LadderProps extends LadderFormat {
   readonly height?: number;
   readonly rowHeight?: number;
 }
+
 const Row = memo(
   function Row({ row, index, height }: { row: LadderRow; index: number; height: number }) {
     const ref = useRef<HTMLDivElement>(null);
-    const prior = useRef(row.size);
+    const previousSize = useRef(row.size);
     useEffect(() => {
-      const el = ref.current;
+      const element = ref.current;
       // Only the size cell remounts. Restart its CSS animation without forcing layout.
-      if (prior.current !== row.size && el) el.classList.add("db-changed");
-      prior.current = row.size;
+      if (previousSize.current !== row.size && element) element.classList.add("db-changed");
+      previousSize.current = row.size;
     }, [row.size]);
     return (
       <div
@@ -234,16 +251,18 @@ const Row = memo(
       </div>
     );
   },
-  (a, b) =>
-    a.index === b.index &&
-    a.height === b.height &&
-    a.row.size === b.row.size &&
-    a.row.total === b.row.total &&
-    a.row.displayPrice === b.row.displayPrice &&
-    a.row.displaySize === b.row.displaySize &&
-    a.row.displayTotal === b.row.displayTotal &&
-    a.row.fraction === b.row.fraction,
+  // The React key already identifies the side and raw price.
+  (previous, next) =>
+    previous.index === next.index &&
+    previous.height === next.height &&
+    previous.row.size === next.row.size &&
+    previous.row.total === next.row.total &&
+    previous.row.displayPrice === next.row.displayPrice &&
+    previous.row.displaySize === next.row.displaySize &&
+    previous.row.displayTotal === next.row.displayTotal &&
+    previous.row.fraction === next.row.fraction,
 );
+
 function Table({
   items,
   height,
@@ -255,15 +274,19 @@ function Table({
   rowHeight: number;
   label: string;
 }) {
-  const [top, setTop] = useState(0);
-  const max = Math.max(0, items.length * rowHeight - height);
-  const start = Math.max(0, Math.floor(Math.min(top, max) / rowHeight) - 3);
-  const end = start + Math.ceil(height / rowHeight) + 7;
+  const [scrollTop, setScrollTop] = useState(0);
+  const maxScroll = Math.max(0, items.length * rowHeight - height);
+  const firstVisible = Math.floor(Math.min(scrollTop, maxScroll) / rowHeight);
+  const overscan = 3;
+  const start = Math.max(0, firstVisible - overscan);
+  // Overscan on both sides, plus one row for a viewport that starts partway through a row.
+  const end = start + Math.ceil(height / rowHeight) + (2 * overscan + 1);
+
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const node = event.currentTarget;
     const positions: Record<string, number> = {
       Home: 0,
-      End: max,
+      End: maxScroll,
       ArrowDown: node.scrollTop + rowHeight,
       ArrowUp: node.scrollTop - rowHeight,
       PageDown: node.scrollTop + height,
@@ -272,10 +295,11 @@ function Table({
     const next = positions[event.key];
     if (typeof next === "number") {
       event.preventDefault();
-      node.scrollTop = Math.max(0, Math.min(next, max));
-      setTop(node.scrollTop);
+      node.scrollTop = Math.max(0, Math.min(next, maxScroll));
+      setScrollTop(node.scrollTop);
     }
   }
+
   return (
     <div role="table" aria-label={label} aria-rowcount={items.length + 1} className="db-side">
       <div
@@ -293,18 +317,19 @@ function Table({
         tabIndex={0}
         aria-label={`${label} levels`}
         onKeyDown={navigate}
-        onScroll={(e) => setTop(e.currentTarget.scrollTop)}
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         style={{ height, overflow: "auto" }}
       >
         <div role="presentation" style={{ position: "relative", height: items.length * rowHeight }}>
-          {items.slice(start, end).map((row, i) => (
-            <Row key={row.key} row={row} height={rowHeight} index={start + i} />
+          {items.slice(start, end).map((row, offset) => (
+            <Row key={row.key} row={row} height={rowHeight} index={start + offset} />
           ))}
         </div>
       </div>
     </div>
   );
 }
+
 /** Virtualized best-first bid and ask tables with keyboard scrolling.
  * @example <OrderBookLadder view={view} height={240} />
  */
@@ -322,6 +347,7 @@ export function OrderBookLadder({
     </div>
   );
 }
+
 /** Responsive canvas data and height in CSS pixels.
  * @example const props: DepthChartProps = {view,height:200};
  */
@@ -329,50 +355,54 @@ export interface DepthChartProps {
   readonly view: OrderBookView;
   readonly height?: number;
 }
+
 function draw(canvas: HTMLCanvasElement, view: OrderBookView, height: number) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const width = canvas.clientWidth || 300,
-    ratio = window.devicePixelRatio || 1;
-  const pixels = Math.round(width * ratio),
-    lines = Math.round(height * ratio);
-  if (canvas.width !== pixels) canvas.width = pixels;
-  if (canvas.height !== lines) canvas.height = lines;
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  const width = canvas.clientWidth || 300;
+  const pixelRatio = window.devicePixelRatio || 1;
+  const pixelWidth = Math.round(width * pixelRatio);
+  const pixelHeight = Math.round(height * pixelRatio);
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  context.clearRect(0, 0, width, height);
+
   const mid = view.mid;
   if (mid === null || !view.maxTotal) return;
-  const radius =
+  const priceRadius =
     Math.max(
       Math.abs(mid - Number(view.bids.at(-1)?.price)),
       Math.abs(Number(view.asks.at(-1)?.price) - mid),
     ) || 1;
   const style = getComputedStyle(canvas);
   for (const side of ["bid", "ask"] as const) {
-    const color =
-      style.getPropertyValue(`--db-${side}`).trim() || (side === "bid" ? "#007858" : "#bd3549");
-    ctx.beginPath();
-    ctx.moveTo(width / 2, height);
-    let y = height;
-    for (const row of side === "bid" ? view.bids : view.asks) {
-      const x = width / 2 + (((Number(row.price) - mid) / radius) * width) / 2;
-      ctx.lineTo(x, y);
-      y = height - ((height - 4) * row.total) / view.maxTotal;
-      ctx.lineTo(x, y);
+    const isBid = side === "bid";
+    const fallbackColor = isBid ? "#007858" : "#bd3549";
+    const color = style.getPropertyValue(`--db-${side}`).trim() || fallbackColor;
+    context.beginPath();
+    context.moveTo(width / 2, height);
+    let totalY = height;
+    for (const row of isBid ? view.bids : view.asks) {
+      const priceX = width / 2 + (((Number(row.price) - mid) / priceRadius) * width) / 2;
+      context.lineTo(priceX, totalY);
+      totalY = height - ((height - 4) * row.total) / view.maxTotal;
+      context.lineTo(priceX, totalY);
     }
-    const edge = side === "bid" ? 0 : width;
-    ctx.lineTo(edge, y);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.lineTo(edge, height);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.12;
-    ctx.fill();
-    ctx.globalAlpha = 1;
+    const edge = isBid ? 0 : width;
+    context.lineTo(edge, totalY);
+    context.strokeStyle = color;
+    context.lineWidth = 1.5;
+    context.stroke();
+    context.lineTo(edge, height);
+    context.closePath();
+    context.fillStyle = color;
+    context.globalAlpha = 0.12;
+    context.fill();
+    context.globalAlpha = 1;
   }
 }
+
 /** Canvas cumulative depth with an equivalent text summary and resize tracking.
  * @example <DepthChart view={view} />
  */
@@ -395,7 +425,10 @@ export function DepthChart({ view, height = 180 }: DepthChartProps): ReactElemen
       window.removeEventListener("resize", render);
     };
   }, []);
-  const summary = `Market depth: ${view.bids.length} bids totaling ${view.bids.at(-1)?.total ?? 0}, ${view.asks.length} asks totaling ${view.asks.at(-1)?.total ?? 0}. Mid ${view.mid ?? "unavailable"}.`;
+  const summary =
+    `Market depth: ${view.bids.length} bids totaling ${view.bids.at(-1)?.total ?? 0}, ` +
+    `${view.asks.length} asks totaling ${view.asks.at(-1)?.total ?? 0}. ` +
+    `Mid ${view.mid ?? "unavailable"}.`;
   return (
     <canvas
       ref={ref}
