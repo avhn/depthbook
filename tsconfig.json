@@ -19,5 +19,6 @@
       "depthbook/*": ["./src/*.ts"]
     }
   },
-  "include": ["src", "scripts", "tests", "examples", "site/*.tsx"]
+  "include": ["src", "scripts", "tests", "examples", "site/*.tsx"],
+  "exclude": ["examples/expo"]
 }

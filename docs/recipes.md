@@ -241,4 +241,6 @@ if (import.meta.main) setTimeout(readMarket(), 15000);
 
 ## Does depthbook support React Native?
 
-Not yet. The core, selectors and headless row construction do not require browser elements, but the transport, timers, BigInt and other runtime APIs must exist or be supplied where supported. The supplied ladder, status badge, CSS and canvas chart require a DOM. A native experiment would map raw keys and display values to native views, provide compatible networking and schedule updates around app lifecycle changes. The web row props are not native accessibility props. There is no tested native integration or native support guarantee.
+Try the [standalone Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md). It starts with an offline mock and lets you select Binance, OKX, Coinbase or Bybit. `useOrderBook` reads sync status and `useOrderBookLadder` supplies price-keyed rows for native `FlatList` views. Both hooks borrow one book, which the screen closes when it leaves the foreground. Use native views and accessibility props, not the web ladder, badge, canvas chart, `getRowProps` or CSS.
+
+The example omits Kraken because the Hermes version pinned by React Native 0.88.1 does not supply the [JSON reviver source text](usage-policy.md#kraken-runtime-requirement) needed for its checksum. Type checking and Metro bundling are not device or live-feed tests. Verify networking, lifecycle transitions and runtime APIs on your target devices.

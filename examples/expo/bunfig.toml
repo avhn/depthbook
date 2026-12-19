@@ -1,0 +1,6 @@
+[install]
+minimumReleaseAge = 1209600
+
+[fmt]
+printWidth = 100
+ignorePatterns = ["dist/**", ".expo/**"]

@@ -1,0 +1,7 @@
+{
+  "expo": {
+    "name": "depthbook",
+    "slug": "depthbook-expo",
+    "platforms": ["ios", "android"]
+  }
+}
