@@ -70,4 +70,8 @@ bun run site:test
 
 Use `bun run format` to apply formatting and `bun run site:dev` to develop locally. Chrome is needed for `site:test`. `bun run smoke` and `bun scripts/browser.ts --live` use real public data, never run them as deterministic tests. Rerecord fixtures only intentionally. See [architecture](docs/architecture.md), [API](docs/api.md) and [contributing](CONTRIBUTING.md).
 
+The [Expo example](examples/expo/README.md) uses the headless hooks with native lists and is excluded from the root checks. Build the root package before installing the app separately. Kraken is not offered there, because Hermes does not pass reviver source text. In the showcase, **Mock** with **Stress** compares applied updates and React commits with frame coalescing on and off.
+
+[Releases](CONTRIBUTING.md#releases): the owner publishes 0.1.0 manually before tagging. Matching `vX.Y.Z` tags run CI, publish versions missing from npm through trusted publishing and create missing GitHub Releases from the matching changelog section.
+
 Add focused unit tests, generated counterexamples and type misuse checks for changed behavior. Keep commits small and use `type(scope): lowercase summary`. Use plain punctuation, no long dashes or emojis. Do not publish or deploy during local verification.

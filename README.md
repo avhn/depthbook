@@ -2,11 +2,15 @@
 
 depthbook is a TypeScript library for building realtime order books (market depth) in the browser and React from exchange WebSocket feeds.
 
+[![CI on main](https://github.com/avhn/depthbook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/avhn/depthbook/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/depthbook)](https://www.npmjs.com/package/depthbook)
+[![Minified and gzipped bundle size](https://img.shields.io/bundlejs/size/depthbook)](https://bundlejs.com/?q=depthbook)
+[![TypeScript types included](https://img.shields.io/badge/types-included-3178c6)](package.json)
 [![License: MIT](https://img.shields.io/badge/license-MIT-087259)](LICENSE)
-[![Core runtime dependencies: 0](https://img.shields.io/badge/core_dependencies-0-166853)](package.json)
-[![Module format: ESM](https://img.shields.io/badge/module-ESM-315997)](docs/usage-policy.md)
 
-[Interactive demo](https://avhn.github.io/depthbook/) | [API](docs/api.md) | [Architecture](docs/architecture.md) | [Benchmarks](docs/benchmarks.md) | [Usage policy](docs/usage-policy.md)
+[Interactive demo](https://avhn.github.io/depthbook/) | [API](docs/api.md) | [Architecture](docs/architecture.md) | [Benchmarks](docs/benchmarks.md) | [Release notes](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) | [Usage policy](docs/usage-policy.md)
+
+[![Simulated BTC/USDT order book with a cumulative depth chart above ten levels of bids and asks](https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png)](https://avhn.github.io/depthbook/)
 
 Start with the demo's offline **Mock** feed. Click **Inject gap** to see the book discard untrusted prices, reconnect and rebuild. Switch to **Live** for public BTC or ETH markets. No accounts or API keys.
 
@@ -98,14 +102,14 @@ Choose an exchange SDK for account operations or broader venue-specific endpoint
 
 ## Compatibility
 
-| Target       | Scope                                                                                    |
-| ------------ | ---------------------------------------------------------------------------------------- |
-| Bun          | 1.5.0 is the development and test runtime.                                               |
-| Node.js      | Target 24+ with native fetch and WebSocket, or inject a compatible transport.            |
-| Browsers     | Modern ES2022 browsers with BigInt, WebSocket and fetch. Browser smoke tests use Chrome. |
-| React 18/19  | Optional peer for hooks and web components. Tests run on the pinned React 19 release.    |
-| Modules      | ESM only, with declarations. CommonJS callers need dynamic import.                       |
-| React Native | Not supported yet. The built-in components use DOM elements and canvas.                  |
+| Target       | Scope                                                                                                                                                           |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bun          | 1.5.0 is the development and test runtime.                                                                                                                      |
+| Node.js      | Target 24+ with native fetch and WebSocket, or inject a compatible transport.                                                                                   |
+| Browsers     | Modern ES2022 browsers with BigInt, WebSocket and fetch. Browser smoke tests use Chrome.                                                                        |
+| React 18/19  | Optional peer for hooks and web components. Tests run on the pinned React 19 release.                                                                           |
+| Modules      | ESM only, with declarations. CommonJS callers need dynamic import.                                                                                              |
+| React Native | [Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md) with headless hooks and native lists. Bundling verified, not device-tested. |
 
 See [recipes](docs/recipes.md) for shared stores, custom feeds, Next.js, offline testing and server-side usage. The [usage policy](docs/usage-policy.md) describes runtime assumptions and versioning.
 
@@ -136,6 +140,15 @@ Call `book.getView({ grouping: "0.05", levels: 20 })`. Bids round down and asks 
 ### How do I avoid rerendering on every WebSocket message?
 
 Subscribe instead of triggering a render in each message handler. `useOrderBook(book, {}, view => view.mid)` selects only the midpoint. The store notifies at most once per frame and React compares selections with `Object.is`. Return a primitive or stable reference, not a new object on each notification.
+
+Try **Mock > Stress** in the [demo](https://avhn.github.io/depthbook/) and toggle **Coalesce to frames**. One headless Chrome run targeted 2,000 updates/s with 50 levels, native grouping and a 1440 x 850 viewport at DPR 2:
+
+| Coalescing | Applied updates/s | React commits/s | Chart and ladder render p95 |
+| ---------- | ----------------: | --------------: | --------------------------: |
+| On         |             2,018 |              60 |                      0.5 ms |
+| Off        |             1,158 |           1,158 |                      0.2 ms |
+
+These are short samples, not throughput guarantees. React Profiler measures render time per commit, not total CPU time or paint. Run `bun run site:build` and `bun run site:test` to compare on your machine.
 
 ## Local development
 

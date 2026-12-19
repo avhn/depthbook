@@ -12,5 +12,7 @@ Use createOrderBook from depthbook with binance, okx, coinbase, kraken or bybit 
 - [Synchronization and numeric limits](https://github.com/avhn/depthbook/blob/main/docs/architecture.md)
 - [Compatibility and usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md)
 - [Benchmarks](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md)
-- [Interactive demo](https://avhn.github.io/depthbook/)
+- [Interactive demo](https://avhn.github.io/depthbook/): Mock > Stress compares applied updates and React commits with frame coalescing on and off.
+- [React Native example](https://github.com/avhn/depthbook/tree/main/examples/expo): Expo app with headless hooks and native lists. Bundled for iOS and Android, not device-tested.
+- [Release procedure](https://github.com/avhn/depthbook/blob/main/CONTRIBUTING.md#releases): The owner publishes 0.1.0 manually before tagging. Matching version tags run CI, skip existing npm versions and create GitHub Releases from the changelog.
 - [Agent guide](https://github.com/avhn/depthbook/blob/main/AGENTS.md)
