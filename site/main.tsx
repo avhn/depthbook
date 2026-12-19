@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { Profiler, useEffect, useMemo, useState, type ReactNode } from "react";
+// @ts-expect-error The production profiling entry point has no separate React DOM declarations.
+import { createRoot as createProfilingRoot } from "react-dom/profiling";
 import {
   createOrderBook,
   type OrderBook,
   type OrderBookOptions,
+  type Scheduler,
   type ViewOptions,
 } from "depthbook";
 import { binance } from "depthbook/binance";
@@ -61,44 +63,130 @@ function market(source: Source, asset: Asset) {
       return connectMarket({ adapter: coinbase, symbol: `${asset}-USD` });
   }
 }
-function useStats(book: OrderBook, enabled: boolean) {
-  const [metrics, setMetrics] = useState({ rate: 0, frame: 0, resyncs: 0, reason: "" });
+// Showcase only: remove the frame boundary without changing the mock or the store.
+const immediate: Scheduler = {
+  random: Math.random,
+  after(ms, run) {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
+  // @ts-expect-error A synchronous frame must leave no pending cancel handle in the store.
+  frame(run) {
+    run();
+  },
+};
+
+// Keep the readout outside the profiled subtree so sampling never counts as a chart commit.
+function Stats({
+  book,
+  durations,
+  target,
+}: {
+  book: OrderBook;
+  durations: number[] | null;
+  target: number;
+}) {
+  const [resync, setResync] = useState({ count: 0, reason: "" });
+  const [metrics, setMetrics] = useState<{
+    rate: number;
+    frame: number;
+    commits: number;
+    p95: number | undefined;
+    dropped: number;
+  } | null>(null);
+  useEffect(
+    () =>
+      book.on("resync", (event) =>
+        setResync((old) => ({ count: old.count + 1, reason: event.error.code })),
+      ),
+    [book],
+  );
   useEffect(() => {
-    if (!enabled) return;
-    let previous = performance.now(),
-      count = 0,
-      total = 0,
-      since = previous,
+    setMetrics(null);
+    let previous = 0,
+      firstFrame = 0,
+      since = 0,
       updates = 0,
+      frames = 0,
+      dropped = 0,
       handle = 0;
-    function sample(now: number) {
-      total += now - previous;
-      count++;
-      previous = now;
-      if (now - since >= 1000) {
+    function sample(frameTime: number) {
+      if (since) {
+        frames++;
+        dropped += Math.max(0, Math.round((frameTime - previous) / (1000 / 60)) - 1);
+      }
+      previous = frameTime;
+      // The frame timestamp can precede this callback. Time counters at the actual read.
+      const now = performance.now();
+      const elapsed = now - since;
+      if (!since || elapsed >= 1000) {
         const current = book.getSnapshot().updates;
-        const rate = Math.round(((current - updates) * 1000) / (now - since)),
-          frame = total / count;
-        setMetrics((old) => ({ ...old, rate, frame }));
+        if (since) {
+          const costs = durations ?? [];
+          costs.sort((a, b) => a - b);
+          const perSecond = (n: number) => Math.round((n * 1000) / elapsed);
+          setMetrics({
+            rate: perSecond(current - updates),
+            frame: (frameTime - firstFrame) / frames,
+            commits: perSecond(costs.length),
+            p95: costs[Math.ceil(costs.length * 0.95) - 1],
+            dropped: perSecond(dropped),
+          });
+        }
         since = now;
+        firstFrame = frameTime;
         updates = current;
-        count = 0;
-        total = 0;
+        frames = dropped = 0;
+        if (durations) durations.length = 0;
       }
       handle = requestAnimationFrame(sample);
     }
+    // A background tab can suspend rAF without stopping the mock timers.
+    function resetWindow() {
+      since = 0;
+      setMetrics(null);
+    }
     handle = requestAnimationFrame(sample);
-    const stop = book.on("resync", (event) =>
-      setMetrics((old) => ({ ...old, resyncs: old.resyncs + 1, reason: event.error.code })),
-    );
-    book.start();
+    document.addEventListener("visibilitychange", resetWindow);
     return () => {
-      stop();
       cancelAnimationFrame(handle);
-      book.close();
+      document.removeEventListener("visibilitychange", resetWindow);
     };
-  }, [book, enabled]);
-  return metrics;
+  }, [book, durations, target]);
+  return (
+    <>
+      <div>
+        <dt>Applied updates/s</dt>
+        <dd>{metrics?.rate ?? "..."}</dd>
+      </div>
+      <div>
+        <dt title="Mean time between animation frames, not render duration">Frame interval</dt>
+        <dd>{metrics ? `${metrics.frame.toFixed(1)} ms` : "..."}</dd>
+      </div>
+      <div aria-live="polite">
+        <dt>Resyncs</dt>
+        <dd>
+          {resync.count} <small>{resync.reason}</small>
+        </dd>
+      </div>
+      {durations && (
+        <>
+          <div>
+            <dt>React commits/s</dt>
+            <dd>{metrics?.commits ?? "..."}</dd>
+          </div>
+          <div>
+            <dt>Render p95</dt>
+            <dd>{metrics?.p95 === undefined ? "..." : `${metrics.p95.toFixed(2)} ms`}</dd>
+          </div>
+          <div>
+            <dt>Est. dropped frames/s</dt>
+            <dd>{metrics?.dropped ?? "..."}</dd>
+          </div>
+        </>
+      )}
+    </>
+  );
 }
 function selectPrice(value: number | null) {
   return value === null
@@ -114,23 +202,40 @@ function Dashboard({
   asset: Asset;
   children: ReactNode;
 }) {
+  const [levels, setLevels] = useState(50),
+    [grouping, setGrouping] = useState(""),
+    [normalRate, setNormalRate] = useState(12),
+    [stressRate, setStressRate] = useState(2000),
+    [mode, setMode] = useState<"normal" | "frames" | "immediate">("normal"),
+    [volatility, setVolatility] = useState(2);
+  const stress = mode !== "normal";
+  const coalesce = mode !== "immediate";
+  const rate = stress ? stressRate : normalRate;
   const mock = useMemo(() => createMockFeed(), []);
   const unsupported = useMemo(() => source === "Kraken" && !supportsNumberSource(), [source]);
   const { book, symbol, settings } = useMemo(
     () =>
       source
         ? market(source, asset)
-        : { book: createOrderBook(mock.options), symbol: "MOCK", settings: "" },
-    [source, asset, mock],
+        : {
+            book: createOrderBook(
+              mode === "immediate" ? { ...mock.options, scheduler: immediate } : mock.options,
+            ),
+            symbol: "MOCK",
+            settings: "",
+          },
+    [source, asset, mock, mode],
   );
-  const [levels, setLevels] = useState(50),
-    [grouping, setGrouping] = useState(""),
-    [rate, setRate] = useState(12),
-    [volatility, setVolatility] = useState(2);
+  const durations = useMemo<number[] | null>(() => (mode === "normal" ? null : []), [mode]);
   const options: ViewOptions = grouping ? { levels, grouping } : { levels };
   const view = useOrderBook(book, options);
   const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
-  const metrics = useStats(book, !unsupported);
+  useEffect(() => mock.setRate(rate), [mock, rate]);
+  useEffect(() => {
+    if (unsupported) return;
+    book.start();
+    return book.close;
+  }, [book, unsupported]);
   const tenthTick =
     asset === "BTC" && (source === "OKX" || source === "Kraken" || source === "Bybit");
   const groups =
@@ -151,16 +256,16 @@ function Dashboard({
         {!source && (
           <>
             <label>
-              Update rate <strong>{rate}/s</strong>
+              Target rate <strong>{rate}/s</strong>
               <input
                 type="range"
-                min="1"
-                max="100"
+                min={stress ? 100 : 1}
+                max={stress ? 2000 : 100}
+                step={stress ? 100 : 1}
                 value={rate}
                 onChange={(e) => {
-                  const n = Number(e.target.value);
-                  mock.setRate(n);
-                  setRate(n);
+                  const setRate = stress ? setStressRate : setNormalRate;
+                  setRate(Number(e.target.value));
                 }}
               />
             </label>
@@ -198,11 +303,36 @@ function Dashboard({
           </select>
         </label>
         {!source && (
-          <button type="button" onClick={() => mock.injectGap()}>
-            Inject gap
-          </button>
+          <>
+            <button type="button" onClick={() => mock.injectGap()}>
+              Inject gap
+            </button>
+            <button
+              type="button"
+              aria-pressed={stress}
+              onClick={() => setMode(stress ? "normal" : "frames")}
+            >
+              Stress
+            </button>
+          </>
         )}
       </section>
+      {stress && (
+        <section className="stress" aria-label="Stress settings">
+          <label>
+            <input
+              type="checkbox"
+              checked={coalesce}
+              onChange={(event) => setMode(event.target.checked ? "frames" : "immediate")}
+            />
+            Coalesce to frames
+          </label>
+          <p>
+            React Profiler measures chart and ladder renders. Dropped frames are estimated from
+            animation frame gaps at 60 Hz.
+          </p>
+        </section>
+      )}
       <section className="board" aria-label="Market depth">
         <div className="market">
           <h2>
@@ -222,7 +352,7 @@ function Dashboard({
             Retrying automatically. Choose Mock to continue offline.
           </p>
         )}
-        <dl className="metrics">
+        <dl className={stress ? "metrics measuring" : "metrics"}>
           <div>
             <dt>Mid price</dt>
             <dd>{selectPrice(view.mid)}</dd>
@@ -231,33 +361,31 @@ function Dashboard({
             <dt>Spread</dt>
             <dd>{selectPrice(view.spread)}</dd>
           </div>
-          <div>
-            <dt>Updates / s</dt>
-            <dd>{metrics.rate}</dd>
-          </div>
-          <div>
-            <dt title="Mean time between animation frames, not render duration">Frame interval</dt>
-            <dd>{metrics.frame.toFixed(1)} ms</dd>
-          </div>
-          <div aria-live="polite">
-            <dt>Resyncs</dt>
-            <dd>
-              {metrics.resyncs} <small>{metrics.reason}</small>
-            </dd>
-          </div>
+          <Stats key={mode} book={book} durations={durations} target={rate} />
         </dl>
-        <DepthChart view={view} height={164} />
-        <div className="legend">
-          <span>Bids</span>
-          <span>Cumulative size ({asset})</span>
-          <span>Asks</span>
-        </div>
-        <OrderBookLadder view={view} height={280} {...format} />
+        <Profiler
+          id="chart-and-ladder"
+          onRender={(_, __, cost) => {
+            if (durations && !document.hidden) durations.push(cost);
+          }}
+        >
+          <DepthChart view={view} height={164} />
+          <div className="legend">
+            <span>Bids</span>
+            <span>Cumulative size ({asset})</span>
+            <span>Asks</span>
+          </div>
+          <OrderBookLadder view={view} height={280} {...format} />
+        </Profiler>
       </section>
       <section className="code">
         <div>
           <h2>Use this feed</h2>
-          <p>React example with the current settings.</p>
+          <p>
+            {coalesce
+              ? "React example with the current settings."
+              : "React example with frame coalescing restored."}
+          </p>
         </div>
         <pre>
           <code>{snippet}</code>
@@ -334,4 +462,5 @@ function App() {
     </>
   );
 }
+const createRoot = createProfilingRoot as typeof import("react-dom/client").createRoot;
 createRoot(document.getElementById("root")!).render(<App />);

@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { commitsMatch } from "./stress.js";
 
 // Serve only built assets at the actual Pages prefix, never the project root.
 const server = Bun.serve({
@@ -32,6 +33,8 @@ try {
     await page.getByLabel("Grouping").selectOption("5");
     await page.getByRole("combobox", { name: "Levels" }).selectOption("25");
     await page.getByRole("button", { name: "Inject gap" }).click();
+    // The resync counter can update before the next frame clears the old live badge.
+    await live.waitFor({ state: "hidden", timeout: 4000 });
     await page.locator("dd").filter({ hasText: "gap" }).waitFor({ timeout: 4000 });
     await live.waitFor({ timeout: 4000 });
     await page.getByText("Frame interval", { exact: true }).waitFor({ timeout: 3000 });
@@ -82,6 +85,56 @@ try {
       )
         throw new Error("Mobile snippet does not scroll independently");
     }
+    await page.getByLabel("Grouping").selectOption({ label: "Native" });
+    await page.getByRole("combobox", { name: "Levels" }).selectOption("50");
+    const stress = page.getByRole("button", { name: "Stress" });
+    const coalesce = page.getByRole("checkbox", { name: "Coalesce to frames" });
+    const target = page.getByRole("slider", { name: /Target rate/ });
+    await stress.click();
+    if (!(await coalesce.isChecked()) || (await target.inputValue()) !== "2000")
+      throw new Error("Stress should start at 2000 updates/s with coalescing enabled");
+    async function measure() {
+      const sample = await page.waitForFunction(
+        () => {
+          const values = new Map(
+            Array.from(document.querySelectorAll(".measuring dt"), (term) => [
+              term.textContent,
+              parseFloat(term.nextElementSibling?.textContent ?? ""),
+            ]),
+          );
+          const metrics = {
+            updates: values.get("Applied updates/s")!,
+            commits: values.get("React commits/s")!,
+            renderP95Ms: values.get("Render p95")!,
+            frameMs: values.get("Frame interval")!,
+            dropped: values.get("Est. dropped frames/s")!,
+          };
+          if (Object.values(metrics).every(Number.isFinite)) return metrics;
+        },
+        undefined,
+        { timeout: 5000 },
+      );
+      return sample.jsonValue();
+    }
+    const on = await measure();
+    console.log("Stress (coalescing on)", on);
+    await coalesce.uncheck({ timeout: 2000 });
+    const off = await measure();
+    console.log("Stress (coalescing off)", off);
+    if (!on || !commitsMatch("frames", on))
+      throw new Error("Coalesced commits should track animation frames or slower applied updates");
+    if (!off || !commitsMatch("immediate", off))
+      throw new Error("Uncoalesced commits should track individual updates");
+    console.log("Stress commit ratio (off/on)", off.commits / on.commits);
+    await page.setViewportSize({ width: 320, height: 850 });
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+      throw new Error("Stress layout overflows at 320px");
+    await target.press("ArrowLeft", { timeout: 2000 });
+    if ((await target.inputValue()) !== "1900") throw new Error("Stress rate did not respond");
+    await coalesce.check({ timeout: 2000 });
+    await stress.click({ timeout: 2000 });
+    if ((await target.inputValue()) !== "12" || (await coalesce.count()) !== 0)
+      throw new Error("Exiting stress should restore normal mock controls");
     if (!withNetwork) {
       await page.getByRole("button", { name: "Live", exact: true }).click();
       await page.getByRole("alert").waitFor({ timeout: 4000 });
