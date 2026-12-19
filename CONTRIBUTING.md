@@ -33,4 +33,11 @@ bun run site:test
 
 Read [the architecture](docs/architecture.md) and [public API policy](docs/usage-policy.md). Keep the core dependency-free. Preserve exact decimal text and enforce sequencing before treating a view as live. Add TSDoc with examples, type tests for public inference, and deterministic tests for behavior changes. Keep the canonical quickstarts in `README.md` and `AGENTS.md` identical to the examples. Use `type(scope): lowercase summary` commits with no trailing punctuation.
 
-In a pull request, include the problem, behavior before and after, checks run, known limitations and any public protocol sources. Never publish or deploy as a verification step. Maintainers must configure Pages for Actions and npm trusted publishing for `release.yml` with the `npm` environment before using those workflows. A matching `vX.Y.Z` tag and passing verification are required for the release job.
+In a pull request, include the problem, behavior before and after, checks run, known limitations and any public protocol sources. Never publish or deploy as a verification step. Maintainers must configure Pages for Actions before using the Pages workflow.
+
+## Releases
+
+1. For the first release, finalize the `0.1.0` notes in `CHANGELOG.md` and run the checks above. The package owner publishes that verified commit manually with `npm publish --access public` before pushing the `v0.1.0` tag.
+2. In the npm package settings, add a [trusted publisher](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions. Use repository `avhn/depthbook`, workflow filename `release.yml` and environment `npm`. Allow `npm publish`. Configure it when the first automated publish is ready. That publish must succeed within two days of setup, and skipping `0.1.0` does not validate the publisher.
+3. For subsequent releases, bump `version` in `package.json`, add a `## X.Y.Z` section with release notes in `CHANGELOG.md` and run the checks above. Commit both changes together.
+4. For every release, tag the verified commit `vX.Y.Z` to match `package.json` and push the tag to `origin`. The workflow runs CI, publishes with provenance only if the version is missing from npm, then creates the GitHub Release from the matching changelog section. Reruns leave existing releases alone.

@@ -14,6 +14,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      notes: ${{ steps.changelog.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +30,51 @@ jobs:
           package-manager-cache: false
       - name: Require a matching release tag
         run: test "$GITHUB_REF_NAME" = "v$(bun -p 'require("./package.json").version')"
+      - name: Read release notes from CHANGELOG.md
+        id: changelog
+        run: |
+          notes=$(awk -v version="${GITHUB_REF_NAME#v}" '
+            /^#+ / {
+              if (level && length($1) <= level) exit
+              if (!level && ($2 == version || $2 == "[" version "]")) {
+                level = length($1)
+                next
+              }
+            }
+            level { print }
+          ' CHANGELOG.md)
+          if [[ ! $notes =~ [^[:space:]] ]]; then
+            echo "Missing release notes for $GITHUB_REF_NAME in CHANGELOG.md" >&2
+            exit 1
+          fi
+          jq -Rrs '"notes=" + tojson' <<< "$notes" >> "$GITHUB_OUTPUT"
       - run: bun install --frozen-lockfile
       - run: bun run build
-      - run: npm publish --provenance --access public
+      - name: Publish only a new version
+        run: |
+          package="depthbook@${GITHUB_REF_NAME#v}"
+          if result=$(npm view "$package" version --json --silent); then
+            echo "$package is already published."
+          elif jq -e '.error.code == "E404"' <<< "$result" > /dev/null; then
+            npm publish --provenance --access public
+          else
+            echo "npm view failed for $package: $result" >&2
+            exit 1
+          fi
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: ${{ fromJSON(needs.publish.outputs.notes) }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "$NOTES"
+          fi
