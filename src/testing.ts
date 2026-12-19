@@ -39,7 +39,7 @@ export function createReplay(rest?: unknown): Replay {
     disconnect: () => socket.onclose?.(),
   };
 }
-/** Mutable simulation controls. Rate is updates per second; volatility is ticks per step.
+/** Mutable simulation controls. Rate targets updates per second; volatility is ticks per step.
  * @example feed.setRate(30); feed.injectGap();
  */
 export interface MockFeed {
@@ -70,7 +70,6 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
       const size = () => (0.02 + random() * 1.5).toFixed(4);
       const depth = 240;
       function tick() {
-        if (!active) return;
         const initial = seq === 0,
           previous = mid;
         if (!initial) mid = Math.max(depth + 1, mid + Math.round((random() * 2 - 1) * volatility));
@@ -102,7 +101,27 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
           asks: side(1),
         };
         ws.onmessage?.({ data: JSON.stringify(frame) });
-        if (active) timer = setTimeout(tick, 1000 / rate);
+      }
+      // Timers can be coarser than an update. Catch up in small bursts, yielding
+      // between messages for subscribers and dropping backlog on a slow consumer.
+      let next = 0;
+      function pump() {
+        const deadline = performance.now() + 8;
+        let remaining = 32;
+        function step() {
+          if (!active) return;
+          const now = performance.now();
+          if (now < next || now >= deadline || remaining === 0) {
+            next = Math.max(now, next);
+            timer = setTimeout(pump, Math.ceil(next - now));
+            return;
+          }
+          remaining--;
+          next += 1000 / rate;
+          tick();
+          queueMicrotask(step);
+        }
+        step();
       }
       ws.close = () => {
         active = false;
@@ -111,7 +130,8 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
       queueMicrotask(() => {
         if (active) {
           ws.onopen?.();
-          tick();
+          next = performance.now();
+          pump();
         }
       });
       return ws;
