@@ -16,9 +16,9 @@ An exchange sends its order book as one snapshot followed by a stream of changes
 
 **depthbook checks every message by the rules of its exchange and shows no prices once it finds one missing.** It then reconnects and rebuilds the book from a new snapshot. Binance, OKX, Coinbase, Kraken and Bybit are built in, and no account or API key is needed.
 
-[![Simulated BTC/USDT order book: a cumulative depth chart above ten levels of bids and asks](https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png)](https://avhn.github.io/depthbook/)
+<a href="https://avhn.github.io/depthbook/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png" alt="The same order book twice. On the left it is in sync and shows a depth chart above ten bids and asks. On the right an update is missing: a line says which one, and all prices are gone."></picture></a>
 
-The [demo](https://avhn.github.io/depthbook/) starts with a simulated market. Press **Inject gap** to watch the book drop its prices and recover, or **Live** for the real thing.
+Try both in the [demo](https://avhn.github.io/depthbook/). It starts with a simulated market and can lose an update on purpose, also from a real exchange.
 
 ## Install
 
@@ -104,14 +104,14 @@ The [API reference](docs/api.md#errorcode) lists all codes. For your users, `get
 
 Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are ordinary numbers for display. `book.close()` disconnects and empties the book, and `start()` opens it again.
 
-`subscribe` calls you at most once per display frame, however many messages arrive. In one run of the demo's **Stress** mode in headless Chrome, with 2,000 updates per second and 50 levels per side, that made this difference:
+`subscribe` calls you at most once per display frame, however many messages arrive. The demo can measure what that saves. In one run in headless Chrome, with 2,000 updates per second, a chart and a ladder with 50 levels per side:
 
 | One render per | Updates applied per second | React renders per second |
 | -------------- | -------------------------: | -----------------------: |
-| Display frame  |                      2,018 |                       60 |
-| Update         |                      1,158 |                    1,158 |
+| Display frame  |                      2,000 |                       60 |
+| Update         |                      1,302 |                    1,302 |
 
-It is a single short run. Repeat it on your machine with `bun run site:build && bun run site:test`.
+When the page cannot keep up, the simulated market slows down. A real one would not. This is a single short run. Press **Measure** on the [demo page](https://avhn.github.io/depthbook/) for the numbers of your browser.
 
 ## React
 

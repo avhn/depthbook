@@ -12,6 +12,7 @@ bun run verify
 ## While you work
 
 - `bun run site:dev` serves the demo, and `bun examples/index.html` serves the small React example.
+- `bun scripts/images.ts` draws the pictures in the README and the link preview again. Run `bun run site:build` first.
 - `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`.
 - `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.
 - `bun run smoke` opens a busy, a quiet and an unknown market on each exchange and takes about a minute. Run it when you change an adapter or the engine. If an exchange blocks your region, that is not a bug in the library.

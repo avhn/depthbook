@@ -3,45 +3,36 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>depthbook | Realtime order books for TypeScript and React</title>
+    <title>depthbook: realtime order books for TypeScript and React</title>
     <meta
       name="description"
-      content="Explore a headless level 2 order book with tick grouping, automatic resync and React depth charts. Try simulated markets or public Binance, OKX, Coinbase, Kraken and Bybit feeds."
+      content="Keeps order books from Binance, OKX, Coinbase, Kraken and Bybit in sync and shows no prices while an update is missing. Try it on a simulated market or a real one."
     />
+    <meta name="color-scheme" content="light dark" />
     <link rel="canonical" href="https://avhn.github.io/depthbook/" />
     <link rel="icon" type="image/svg+xml" href="../.github/assets/logo.svg" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://avhn.github.io/depthbook/" />
-    <meta property="og:title" content="depthbook | Realtime order books for TypeScript and React" />
+    <meta property="og:title" content="depthbook: realtime order books for TypeScript and React" />
     <meta
       property="og:description"
-      content="Experiment with public market depth, sequence gaps and grouped price ladders in the browser."
+      content="depthbook keeps order books from public exchange feeds in sync and shows no prices while an update is missing."
     />
     <meta property="og:image" content="https://avhn.github.io/depthbook/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="depthbook: A realtime order book for TypeScript and React. Green bids and red asks form a stepped depth chart."
+      content="The depthbook logo and the line: Order books that go blank when an update is lost. Below, a depth chart with bids in green and asks in red."
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://avhn.github.io/depthbook/og.png" />
-    <meta
-      name="twitter:image:alt"
-      content="depthbook: A realtime order book for TypeScript and React. Green bids and red asks form a stepped depth chart."
-    />
-    <meta name="twitter:title" content="depthbook | TypeScript market depth" />
-    <meta
-      name="twitter:description"
-      content="Interactive realtime order books, React ladders and depth charts."
-    />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         "name": "depthbook",
         "programmingLanguage": "TypeScript",
-        "description": "Headless realtime order book engine and React bindings for public exchange feeds.",
+        "description": "Realtime order books from public exchange feeds, for TypeScript and React.",
         "codeRepository": "https://github.com/avhn/depthbook",
         "license": "https://opensource.org/license/mit",
         "url": "https://avhn.github.io/depthbook/"
@@ -50,11 +41,41 @@
     <link rel="stylesheet" href="./site.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <noscript
-      >Enable JavaScript to explore market depth.
-      <a href="https://github.com/avhn/depthbook">Read the library documentation.</a></noscript
-    >
+    <header>
+      <div class="wrap">
+        <a class="wordmark" href="./">
+          <img src="../.github/assets/logo.svg" width="26" height="26" alt="" />depthbook
+        </a>
+        <nav>
+          <a href="https://github.com/avhn/depthbook/blob/main/docs/api.md">API</a>
+          <a href="https://www.npmjs.com/package/depthbook">npm</a>
+          <a href="https://github.com/avhn/depthbook">GitHub</a>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <h1>Order books that go blank when an update is lost</h1>
+      <p class="lead">
+        depthbook keeps order books from Binance, OKX, Coinbase, Kraken and Bybit in sync, for
+        TypeScript and React. An exchange sends its book once and then only the updates, so one lost
+        update leaves wrong prices on the screen. depthbook shows none until the book is complete
+        again. Press Drop an update to see it. Bybit is the exception, because its numbers do not
+        show a loss.
+      </p>
+      <div id="demo"></div>
+      <noscript>The demo needs JavaScript.</noscript>
+    </main>
+    <footer>
+      <div class="wrap">
+        <p>MIT licensed. For display and monitoring, not for trading.</p>
+        <nav>
+          <a href="https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md"
+            >Usage policy</a
+          >
+          <a href="https://github.com/avhn/depthbook/blob/main/CHANGELOG.md">Changelog</a>
+        </nav>
+      </div>
+    </footer>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>
