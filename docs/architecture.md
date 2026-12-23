@@ -6,14 +6,14 @@ With every message, depthbook checks whether anything is missing, as far as the 
 
 ## Life of a connection
 
-| State        | What it means                                              | What comes next                                             |
-| ------------ | ---------------------------------------------------------- | ----------------------------------------------------------- |
-| `idle`       | Created                                                    | `connecting`, after `start`                                 |
-| `connecting` | Started, and not complete yet                              | `live`, or `resyncing` if the attempt fails                 |
-| `live`       | In sync, the only state with prices                        | `resyncing`, when something fails                           |
-| `resyncing`  | Something failed, and the book is trying to get back       | `live`, or `resyncing` again with the error of this attempt |
-| `error`      | The exchange, the adapter or the runtime does not allow it | `connecting`, after `start`                                 |
-| `closed`     | Ended by `close`                                           | `connecting`, after `start`                                 |
+| State        | What it means                                        | What comes next                                             |
+| ------------ | ---------------------------------------------------- | ----------------------------------------------------------- |
+| `idle`       | Created                                              | `connecting`, after `start`                                 |
+| `connecting` | Started, and not complete yet                        | `live`, or `resyncing` if the attempt fails                 |
+| `live`       | In sync, the only state with prices                  | `resyncing`, when something fails                           |
+| `resyncing`  | Something failed, and the book is trying to get back | `live`, or `resyncing` again with the error of this attempt |
+| `error`      | Refused by the exchange, the adapter or the runtime  | `connecting`, after `start`                                 |
+| `closed`     | Ended by `close`                                     | `connecting`, after `start`                                 |
 
 `connecting`, `live` and `resyncing` turn into `error` when an attempt is refused, and `close` works in all states. `resyncing` lasts from the failure until the book is live again and keeps the last error all that time, so nobody has to remember it to show it.
 

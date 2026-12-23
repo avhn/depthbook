@@ -1,8 +1,8 @@
 # depthbook
 
-> Realtime level 2 order books from public exchange WebSocket feeds, for TypeScript and React. ESM only, no runtime dependencies, no API keys. For display, monitoring and tests, not for trading.
+> Realtime level 2 order books from the public WebSocket feeds of Binance, OKX, Coinbase, Kraken and Bybit, spot markets only, for TypeScript and React. ESM only, no runtime dependencies, no API keys. For display, monitoring and tests, not for trading.
 
-An order book arrives as one snapshot followed by changes. depthbook checks every message by the rules of its exchange, hides all prices once it finds something missing, reconnects and rebuilds the book. You do not write any of that.
+An order book arrives as one snapshot followed by changes. depthbook checks every message by the rules of its exchange, hides all prices once it finds something missing, reconnects and rebuilds the book. Do not write any of that yourself.
 
 ## Choose by what you are writing
 

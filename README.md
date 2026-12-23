@@ -14,7 +14,7 @@
 
 An exchange sends its order book as one snapshot followed by a stream of changes. Miss a single change and the prices on screen are wrong, with nothing to tell you so.
 
-**depthbook checks every message by the rules of its exchange and shows no prices once it finds one missing.** It then reconnects and rebuilds the book from a new snapshot. Binance, OKX, Coinbase, Kraken and Bybit are built in, and no account or API key is needed.
+**depthbook checks every message by the rules of its exchange and shows no prices once it finds one missing.** It then reconnects and rebuilds the book from a new snapshot. Binance, OKX, Coinbase, Kraken and Bybit are built in, and no account or API key is needed. It is for showing and watching a market, not for trading on it.
 
 <a href="https://avhn.github.io/depthbook/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png" alt="The same order book twice. On the left it is in sync and shows a depth chart above ten bids and asks. On the right an update is missing: a line says which one, and all prices are gone."></picture></a>
 
@@ -26,11 +26,11 @@ The [demo](https://avhn.github.io/depthbook/) shows both. It starts with a simul
 npm install depthbook
 ```
 
-ES modules with types. `require` works too, from Node.js 22.12 on, and in TypeScript from 5.8 on with `"module": "nodenext"`. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
+Types are included, and nothing else gets installed. React 18 or newer is needed only for `depthbook/react`. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first.
 
 ## Quick start
 
-Look at a market from the terminal, without installing anything:
+Look at a market from the terminal, without installing anything. This needs Node.js 22 or newer:
 
 ```sh
 npx depthbook binance BTCUSDT --levels 3
@@ -75,7 +75,7 @@ for await (const { error, bids, asks } of streamOrderBook({ adapter: okx, symbol
 }
 ```
 
-The body of the loop runs after a change, at most once every 16 ms. With `intervalMs: 1000` next to the symbol, it runs at most once per second. A failure and the first prices after it come without that wait.
+The body of the loop runs after a change, at most once every 16 ms. If it takes longer than that, nothing piles up: the next turn gets the newest prices. With `intervalMs: 1000` next to the symbol, it runs at most once per second. A failure and the first prices after it come without that wait.
 
 In React, a hook connects when the component mounts and disconnects when it unmounts:
 
@@ -110,7 +110,7 @@ export function Market() {
 | `depthbook/kraken`   | `BTC/USD`  | 100. Also 10, 25, 500 or 1000 with `depth` | A checksum over the ten best levels                     |
 | `depthbook/bybit`    | `BTCUSDT`  | 50. Also 1, 200 or 1000 with `depth`       | A level too many. Update numbers must grow but may skip |
 
-All five are spot markets, read from public channels. Prices appear within a few seconds of `start()`. Binance takes the longest, because its snapshot is a separate request. The exact rules are in [architecture](docs/architecture.md#rules-per-exchange).
+All five are spot markets, read from public channels. Futures and perpetuals are not supported. On Bybit, a lost message that only changes sizes leaves no trace, so those sizes stay wrong until they change again. Prices appear within a few seconds of `start()`. Binance takes the longest, because its snapshot is a separate request. The exact rules are in [architecture](docs/architecture.md#rules-per-exchange).
 
 Any other feed needs a function that returns its address and one that reads its messages. See [writing an adapter](docs/recipes.md#connect-your-own-exchange).
 
@@ -120,7 +120,7 @@ Any other feed needs a function that returns its address and one that reads its 
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | An update is missing, or a checksum does not match       | Hides its prices, reconnects and starts from a new snapshot                                                                  |
 | The connection breaks, or nothing arrives for 30 seconds | The same. It tries again within half a second, then waits longer each time, up to 30 seconds or as long as the exchange asks |
-| The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live`                                    |
+| The market is quiet, but the exchange still answers      | Opens a second connection, which takes over once it has caught up. The status stays `live`                                   |
 | The exchange is about to close the connection            | Opens the next one first and changes over without hiding a price                                                             |
 | The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. `start()` tries again                                               |
 
@@ -132,11 +132,13 @@ stale      Kraken BTC/USD: Waited 30000 ms for a snapshot
 rejected   Bybit NOPEUSDT: Invalid symbol :[orderbook.50.NOPEUSDT]
 ```
 
-A loop over `streamOrderBook` throws `rejected` and goes on after every other error.
+A loop over `streamOrderBook` ends by throwing `rejected`. After every other error it goes on.
 
 One case is different: in a browser, an unknown Binance symbol is not `rejected`. Binance does not let web pages read its answer, so the error is `transport`, the message says that the symbol may be wrong, and the book keeps trying.
 
-The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is. Once started, a book is `connecting`, `live` or `resyncing`, which keeps the reason until the book is live again. `error` means that the exchange has refused and the book has stopped. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns that into a sentence.
+The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is. Once started, a book is `connecting`, `live` or `resyncing`. While it is `resyncing`, its status keeps the reason. `error` means that the exchange has refused and the book has stopped. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns that into a sentence.
+
+The tests lose, repeat and swap messages at random and check that the prices disappear. Another one compares live books with a complete simulated market. [What they show, and what they cannot](docs/architecture.md#what-the-tests-show), is in architecture.
 
 ## Reading the book
 
@@ -183,7 +185,7 @@ When the page cannot keep up, the simulated market slows down. A real one would 
 | `useOrderBook(book, {}, (view) => view.mid)` | One value that you pick                                      | That value changes                               |
 | `useOrderBookLadder(book, { levels })`       | Rows for your own markup, with display text and a bar length | The book changes, at most once per display frame |
 
-The hooks need no DOM, so they work in React Native too. `useOrderBook` and `useOrderBookLadder` also take options in place of the book, and then each call opens a connection of its own.
+The hooks need no DOM, so they should work in React Native too. `useOrderBook` and `useOrderBookLadder` also take options in place of the book, and then each call opens a connection of its own.
 
 `OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The ladder shows bids and asks side by side, or stacked with the best prices in the middle, and mounts only the rows you can see and a few around them:
 
@@ -246,6 +248,7 @@ With a bundler, an app that imports only `createOrderBook` gets 6.4 kB. CI fails
 
 | Runtime      | Notes                                                                                                                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Modules      | ES modules. `require` works from Node.js 22.12 on, and in TypeScript from 5.8 on with `"module": "nodenext"`.                                                                                |
 | Browsers     | ES2022 with BigInt, WebSocket and fetch. CI runs the demo in Chrome, Firefox and WebKit, the engine of Safari.                                                                               |
 | Node.js      | 22 or newer, which has WebSocket built in. CI runs the package on 22, 24 and 26.                                                                                                             |
 | Bun          | 1.5.0 runs the tests.                                                                                                                                                                        |

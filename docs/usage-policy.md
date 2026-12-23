@@ -2,14 +2,14 @@
 
 ## Versions
 
-depthbook follows semantic versioning, and these are the rules from 1.0.0 on. That release will only remove the names that 0.9.0 marks as `@deprecated`. The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it. Only the latest version gets fixes.
+depthbook follows [semantic versioning](https://semver.org). The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it. Only the latest version gets fixes.
 
-Only a major release changes or removes:
+Apart from the exceptions below, only a major release changes or removes:
 
 - what the [API reference](api.md) lists: names, types, behavior, events and the defaults of options
 - the CSS variables, the classes `db-ladder`, `db-chart` and `db-status`, the attributes `data-side`, `data-layout` and `data-state`, and the ARIA roles of the components
 - the arguments, their defaults, the exit codes and the JSON of the command line
-- the lowest version of React that is supported, and that the package has no runtime dependencies
+- the lowest supported version of React, and the rule that the package has no runtime dependencies
 
 A minor release can add to all of this. Four additions can reach code that you have already written:
 
@@ -20,7 +20,7 @@ A minor release can add to all of this. Four additions can reach code that you h
 
 A minor release can also change the English words and the look of the components, correct an ARIA role that is wrong for screen readers, and stop supporting a Node.js version that gets no more security updates, or browsers and TypeScript versions that are more than two years old.
 
-Everything else can change in any release: the files inside `dist`, all other classes and the HTML of the components, the wording of errors after the name of the market, the prices of the simulated market, and every time that is not the default of an option. That goes for times in the API reference too, such as the 15 seconds between two pings. A correction can make the library refuse data that it used to accept.
+Everything else can change in any release: the files inside `dist`, all other classes and the HTML of the components, the wording of errors after the name of the market, the prices of the simulated market, and every duration that is not the default of an option. That goes for those in the API reference too, such as the 15 seconds between two pings. A correction can make the library refuse data that it used to accept.
 
 A name that is going away is marked `@deprecated` and stays until the next major release. Two things can force an earlier change: a security problem, and an exchange that changes or closes its feed. If Binance no longer offers 7,500 levels, `limit: 7500` cannot stay.
 
@@ -31,7 +31,7 @@ A name that is going away is marked `@deprecated` and stays until the next major
 - Node.js 22 or newer. Older versions have no `WebSocket`. They may work if you pass one as `transport`, but nobody tests that.
 - Bun 1.5, which runs the tests. Deno and edge workers are not tested.
 - TypeScript 5.4 or newer. CI compiles the examples with 5.4 and with a current version. `moduleResolution` has to be `bundler`, `node16` or `nodenext`. For `require`, it takes 5.8 and `nodenext`.
-- React 18 or newer for `depthbook/react`. The components need a DOM. The hooks do not, so they work in React Native.
+- React 18 or newer for `depthbook/react`. The components need a DOM. The hooks do not, so they should work in React Native, but nobody has tried them on a device yet.
 
 ### Kraken
 
