@@ -28,7 +28,7 @@ These need a change in your code if you use them. TypeScript points to most of t
 - Every word of `LadderLabels` and `DepthChartLabels` is optional. Code that reads one from a variable of that type can get `undefined`.
 - If your CSS sets a variable that the stylesheet uses for itself, such as `--db-bid-color`, set the documented one instead: `--db-bid`.
 
-These names have changed. The old ones work until 1.0.0, and your editor crosses them out:
+These names have changed, and the old ones work until 1.0.0. Your editor crosses them out, except for `depthLimit`, `speed` and `on("resync")`. Search your code for these three:
 
 | Before                                          | Now                                                                                                                                                                                        |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

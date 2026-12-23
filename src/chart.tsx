@@ -186,8 +186,8 @@ const line = {
  *
  * Point at a price to read it: the last level up to there, the total, and the distance from the
  * midpoint. A click, a finger that leaves the screen or the arrow keys choose a place that stays
- * until something else gets the focus. The numbers follow the market, and are gone while the book has no prices. Screen
- * readers get a summary, and the level after a key.
+ * until something else gets the focus. The numbers follow the market, and are gone while the book
+ * has no prices. Screen readers get a summary, and the level after a key.
  * @example
  * const view = useOrderBook(book, { levels: 500 });
  * return <DepthChart view={view} {...createLadderFormat(view)} />;

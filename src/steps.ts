@@ -9,8 +9,9 @@ const known = new Map<string, readonly string[]>();
  * first.
  *
  * Pass a view with a few hundred levels and without grouping, because the default of 20 is often
- * too few for any step. The steps change when the market moves, and there are none without prices. For a menu, keep the first ones that are not empty, or a choice
- * can vanish while somebody makes it.
+ * too few for any step. The steps change when the market moves, and there are none without prices.
+ * For a menu, keep the first ones that are not empty, or a choice can vanish while somebody makes
+ * it.
  * @example
  * const steps = groupingSteps(book.getView({ levels: 500 })); // ["0.5", "1", "5"]
  * const view = book.getView({ grouping: steps[0] });

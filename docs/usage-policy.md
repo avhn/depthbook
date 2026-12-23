@@ -20,7 +20,7 @@ A minor release can add to all of this. Four additions can reach code that you h
 
 A minor release can also change the English words and the look of the components, correct an ARIA role that is wrong for screen readers, and stop supporting a Node.js version that gets no more security updates, or browsers and TypeScript versions that are more than two years old.
 
-Everything else can change in any release: the files inside `dist`, all other classes and the HTML of the components, the wording of errors after the name of the market, the prices of the simulated market, and every time that is not the default of an option, such as the wait between two attempts. A correction can make the library refuse data that it used to accept.
+Everything else can change in any release: the files inside `dist`, all other classes and the HTML of the components, the wording of errors after the name of the market, the prices of the simulated market, and every time that is not the default of an option. That goes for times in the API reference too, such as the 15 seconds between two pings. A correction can make the library refuse data that it used to accept.
 
 A name that is going away is marked `@deprecated` and stays until the next major release. Two things can force an earlier change: a security problem, and an exchange that changes or closes its feed. If Binance no longer offers 7,500 levels, `limit: 7500` cannot stay.
 

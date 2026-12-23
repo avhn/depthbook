@@ -462,7 +462,8 @@ class BookError extends Error {
   /** Machine-readable reason. Branch on this, not on the message. */
   readonly code: ErrorCode;
   /** How long the exchange has asked to wait, in milliseconds. 0 if it has not. The book plans no
-   * request before that is over, and a retry adds its usual delay. To skip the wait, call `close` and then `start`. */
+   * request before that is over, and a retry adds its usual delay. To skip the wait, call `close`
+   * and then `start`. */
   readonly retryAfterMs: number;
   constructor(
     code: ErrorCode,
