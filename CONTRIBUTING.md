@@ -7,12 +7,13 @@ bun install --frozen-lockfile
 bun run verify
 ```
 
-`verify` runs what CI runs: types, lint, format, tests, the build, two package checks, bundle sizes, the built package in Node.js and the demo in Chrome. It takes about ten seconds. To run only some of it, name the checks, as in `bun run verify typecheck test`.
+`verify` runs types, lint, format, tests, the build, two package checks, bundle sizes, the built package in Node.js and the demo in Chrome. CI runs the same, and the demo in Firefox and WebKit. To run only some of it, name the checks, as in `bun run verify typecheck test`.
 
 ## While you work
 
 - `bun run site:dev` serves the demo, and `bun examples/index.html` serves the small React example.
 - `bun run site:build` builds the whole website, with a page for each document. It fails if a link in a document leads nowhere.
+- `bun run site:test --firefox` and `--webkit` run the demo in the other two engines, as CI does. Install them once with `bunx playwright-core install firefox webkit`, and run `bun run site:build` first.
 - `bun scripts/images.ts` draws the pictures in the README and the link preview again. Run `bun run site:build` first.
 - `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`. Three of them take real time: `tests/cli.test.ts` starts the command line as a process of its own, `tests/server.test.ts` answers requests, and `tests/node.mjs` connects the built package to a server on your computer, in Node.js.
 - `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.
@@ -32,7 +33,7 @@ Name commits `type(scope): lowercase summary`. In a pull request, say what was w
 
 ## Recorded messages
 
-`bun scripts/record-fixture.ts` replaces the ten recordings in `tests/fixtures` with new ones of BTC and ETH from every exchange. The first snapshots of OKX and Coinbase are cut to 20 levels per side, Binance's is requested with 20, and Kraken's with 10. Kraken's messages are stored as text, because its checksum counts zeros that a JSON object would lose. `tests/adapters.test.ts` expects the prices at the end of each recording. After recording, work out the new ones from the messages and update the test in the same commit. Never record private traffic.
+`bun scripts/record-fixture.ts` replaces the ten recordings in `tests/fixtures` with new ones of BTC and ETH from every exchange. The first snapshots of OKX and Coinbase are cut to 20 levels per side, Binance's is requested with 100 (the present ones have 20), and Kraken's with 10. Kraken's messages are stored as text, because its checksum counts zeros that a JSON object would lose. `tests/adapters.test.ts` expects the prices at the end of each recording. After recording, work out the new ones from the messages and update the test in the same commit. Never record private traffic.
 
 ## Releases
 

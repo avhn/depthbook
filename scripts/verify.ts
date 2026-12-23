@@ -1,4 +1,5 @@
-// Run every gate CI runs, side by side where their inputs allow it: `bun run verify`.
+// Run what CI runs, except for Firefox and WebKit, side by side where the inputs allow it:
+// `bun run verify`.
 // Pass gate names to run a subset, for example `bun run verify typecheck test`.
 
 interface Gate {

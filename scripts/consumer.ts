@@ -1,6 +1,7 @@
 // Use the package the way an app does: `bun run consumer`, after a build. This installs the
 // tarball in an empty project, checks the examples against the types in it and runs the React
-// tests on it. Everything else here works on the sources and React 19, so the project has React 18.
+// tests on it. Everything else here works on the sources and the latest versions, so the project
+// has the oldest ones that we support: React 18 and TypeScript 5.4.
 import { $ } from "bun";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,6 +33,7 @@ try {
         ...Object.fromEntries(tools.map((name) => [name, devDependencies[name]])),
         "@types/react": "18.3.18",
         "@types/react-dom": "18.3.5",
+        typescript: "5.4.5",
       },
     }),
   );
@@ -53,6 +55,16 @@ try {
       include: ["examples", "tests/helper.ts"],
     }),
   );
+  // The types of Node.js are too new for it, and only one example needs them.
+  await Bun.write(
+    `${app}/tsconfig.examples.json`,
+    JSON.stringify({
+      extends: "./tsconfig.json",
+      compilerOptions: { types: [] },
+      include: ["examples"],
+      exclude: ["examples/recipes/server.ts"],
+    }),
+  );
   await $`cp bunfig.toml ${app}/ && mkdir ${app}/tests ${app}/examples`.cwd(root);
   await $`cp -R examples/recipes examples/ladder.tsx examples/top.ts examples/follow.ts examples/book.ts ${app}/examples/`.cwd(
     root,
@@ -65,6 +77,7 @@ try {
     app,
   );
   await $`bun check`.cwd(app);
+  await $`bun node_modules/typescript/bin/tsc --project tsconfig.examples.json`.cwd(app);
   await $`bun test`.cwd(app);
 } finally {
   await rm(app, { recursive: true });
