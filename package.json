@@ -1,7 +1,7 @@
 {
   "name": "depthbook",
-  "version": "0.1.0",
-  "description": "Headless realtime order books, public exchange WebSocket adapters and React market depth views",
+  "version": "0.2.0",
+  "description": "Realtime order books from public exchange feeds, for TypeScript and React",
   "license": "MIT",
   "author": "Mert Dede",
   "repository": {
