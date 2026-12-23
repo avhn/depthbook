@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.0.0
+
+depthbook keeps order books from Binance, OKX, Coinbase, Kraken and Bybit in sync, and shows no prices once it finds that a message is missing. It needs no API key and no other package, and comes with React hooks, a ladder and a depth chart. It is for showing and watching a market, not for trading on it.
+
+This release adds nothing. It removes the names that 0.9.0 has marked as deprecated, and from now on the [usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md#versions) says what can change before 2.0.0.
+
+**Coming from 0.9.0:** before you install 1.0.0, replace the names that your editor crosses out, and search your code for `depthLimit`, `speed` and `resync`, which it does not cross out. If you find none, there is nothing to do.
+
+**Coming from an older version:** these two tables have what most apps will meet. The rest is under Changed in the versions below. TypeScript points to most of what is in the first one. It can miss `depthLimit` and `speed` in options that you keep in a variable, and it says nothing about the `adapterOptions` of a value of the type `OrderBookOptions` or about anything of the type `any`. So search your code for `depthLimit`, `speed` and `limit`. In plain JavaScript, search for every name in the table, because most of them fail there without a word: `depthLimit` and `speed` are ignored, and `delay` is undefined.
+
+| In 0.x                                             | In 1.0.0                                                                                                                                                                | Since |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| The states `buffering`, `snapshot` and `replaying` | `connecting`                                                                                                                                                            | 0.9.0 |
+| The state `stale`                                  | `resyncing`, with the error code `stale`                                                                                                                                | 0.9.0 |
+| `delay` of `resyncing`                             | `delayMs`                                                                                                                                                               | 0.9.0 |
+| The event `resync`                                 | The event `status`, when the state is `resyncing`. It comes before `error`, not after it                                                                                | 0.9.0 |
+| `depthLimit: 10`                                   | `getView({ levels: 10 })`, or `{ levels: 10 }` as the second argument of a hook. With `grouping`, these are ten groups and no longer ten levels before they are grouped | 0.9.0 |
+| A `switch` that covers every error code            | It needs `rejected` and, since 0.5.0, `timeout`. Better give it a `default`                                                                                             | 0.2.0 |
+| `limit: 100` for Binance, to get a short list      | Leave it out and use `levels`. A `limit` starts at 1000 now, because a shorter book soon runs out                                                                       | 0.4.0 |
+| `speed` for Binance                                | `updateMs`                                                                                                                                                              | 0.9.0 |
+| `okxChecksum`                                      | Gone, because OKX no longer sends checksums                                                                                                                             | 0.9.0 |
+| `LadderProps`                                      | `OrderBookLadderProps`                                                                                                                                                  | 0.9.0 |
+| `createMockFeed(random)` and `MockFeed`            | `createDemoMarket({ random })` and `DemoMarket`                                                                                                                         | 0.9.0 |
+| `injectGap()`                                      | `dropUpdate()`                                                                                                                                                          | 0.9.0 |
+| `createReplay(snapshot)`                           | `createReplay({ snapshot })`                                                                                                                                            | 0.8.0 |
+| A scheduler of your own                            | It also needs `now`, for example `() => Date.now()`                                                                                                                     | 0.4.0 |
+| `feedDepth` of an adapter of your own              | `depth` in the object that `connect` returns                                                                                                                            | 0.4.0 |
+
+Nothing points to these:
+
+| In 0.x                                                                                           | In 1.0.0                                                                                                         | Since |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ----- |
+| The state `error` during a failure                                                               | Only after a refusal. The book has stopped then, and `start()` tries again                                       | 0.9.0 |
+| 10 levels per side from Kraken                                                                   | 100. For the old number, set `adapterOptions: { depth: 10 }`                                                     | 0.2.0 |
+| An adapter, a scheduler or a simulated market created inside a component                         | Create it outside, or React stops with "Too many re-renders"                                                     | 0.3.0 |
+| A ladder or a chart on a dark page                                                               | With the stylesheet, its colors follow a page that sets `color-scheme: dark`                                     | 0.7.0 |
+| The `height` of a chart                                                                          | From 120 on, it includes two lines of text. For the same curve, add 43, or usually 48 without the stylesheet     | 0.7.0 |
+| Both sides of a chart in full                                                                    | It ends where the shorter side ends, unless you set `range`                                                      | 0.7.0 |
+| Prices and sizes from `createLadderFormat(view)` with zeros at the end, such as `97000.01000000` | Without them. For a fixed number of decimals: `createLadderFormat(view, { price: 2, size: 8 })`                  | 0.3.0 |
+| A total with at most eight digits, without `formatSize`                                          | All of its digits. `{...createLadderFormat(view, { size: 4 })}` shortens it to four decimals                     | 0.6.0 |
+| Prices in the HTML of a server, from a hook with a live book                                     | A server renders an empty book. Pass `book.getView()` to the components instead                                  | 0.3.0 |
+| A last group that the book knows only in part                                                    | Left out, so a large `grouping` can leave few rows or none. Group less, or get more levels with `adapterOptions` | 0.4.0 |
+| `getByLabelText("Bids")` in a test                                                               | `getByRole("table", { name: "Bids" })`                                                                           | 0.6.0 |
+| The symbol `MOCK` of the simulated market                                                        | `DEMO`                                                                                                           | 0.9.0 |
+| An adapter of your own that requests its snapshot and returns `[]` for the answer to a ping      | Return `"confirmed"`, or a quiet market is not live before its first update                                      | 0.9.0 |
+| HTTP 400 or 404 for the snapshot of your own adapter                                             | The built-in `fetch` stops the book with `rejected`, and it no longer tries again                                | 0.2.0 |
+
 ## 0.9.0
 
 The last release before 1.0.0. The status of a book has six states instead of ten, a few names have changed, and the [usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md#versions) says what can change from 1.0.0 on. That release will only remove the names that are marked `@deprecated` in this one.
