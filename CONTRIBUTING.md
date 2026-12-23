@@ -1,43 +1,40 @@
 # Contributing
 
-Use Bun 1.5.0 and the checked-in `bun.lock`. The repository uses Bun's native type checker, type-aware linter, formatter, test runner, HTML bundler and declaration emitter. Dependency resolution requires releases at least 14 days old. No exchange account or keys are needed.
+You need [Bun](https://bun.com) 1.5.0 and Google Chrome. An exchange account is not needed.
 
 ```sh
 bun install --frozen-lockfile
-bun run typecheck
-bun run lint
-bun run format:check
-bun test --coverage
-bun run build
-bunx publint
-bunx @arethetypeswrong/cli --pack --profile esm-only
-bun run size
-bun run site:build
-bun run site:test
+bun run verify
 ```
 
-`bun run format` writes formatting changes. The ESM-only package check also needs npm available for its temporary pack step. `bun run site:test` uses the installed stable Google Chrome through Playwright Core, checks mobile widths, simulates a gap and waits for recovery. It does not open an exchange connection by default.
+`verify` runs what CI runs: types, lint, format, tests, the build, two package checks, bundle sizes and the demo in Chrome. It takes about ten seconds. To run only some of it, name the checks, as in `bun run verify typecheck test`.
 
-## Development loop
+## While you work
 
-- `bun run site:dev` serves the React showcase. `bun examples/index.html` serves the small React example. `bun examples/top.ts` opens a public Binance connection for 15 seconds.
-- Run a focused file with `bun test tests/sync.test.ts`. Keep automated tests offline. Use the fake clock, transport and generated stream checks instead of sleeping or relying on live prices. Include a minimized regression if a property fails.
-- `bun run bench` measures local apply and view costs. Record hardware, runtime, sample method and actual results for performance changes. See [benchmarks](docs/benchmarks.md).
-- For a manual live check use `bun run smoke` or `bun scripts/browser.ts --live` after the site build. A regional block or a CORS denial is not evidence of a sequence failure. Report the endpoint, phase and error code without personal details.
+- `bun run site:dev` serves the demo, and `bun examples/index.html` serves the small React example.
+- `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`.
+- `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.
+- `bun run smoke` opens a busy, a quiet and an unknown market on each exchange and takes about a minute. Run it when you change an adapter or the engine. If an exchange blocks your region, that is not a bug in the library.
+- `bun run bench` measures the book on its own. See [benchmarks](docs/benchmarks.md).
 
-## Fixtures
+## What a change needs
 
-`bun scripts/record-fixture.ts` intentionally replaces ten fixtures from public BTC and ETH markets. Binance uses a 20-level REST snapshot and buffered diffs. OKX and Coinbase snapshots are cropped to the best 20 per side; updates stay in original wire order. Kraken and Bybit retain only book frames at their default depths. Keep Kraken messages as unmodified JSON strings: converting them to objects before replay loses checksum-significant trailing zeros. Captures are for parser and continuity regression, not full-depth verification. Inspect the new ending sequence and quotes against the wire messages and update `tests/adapters.test.ts` in the same change. Never record authenticated traffic or private data.
+- A test that fails without it.
+- A doc comment with an example on every new export. A test compiles those examples.
+- No new runtime dependency. The package has none.
+- For a rule of an exchange, a link to where the exchange describes it.
 
-## Changes
+[AGENTS.md](AGENTS.md) lists what must stay true, for people as much as for coding agents. The [architecture](docs/architecture.md) explains why. What counts as a breaking change is in the [usage policy](docs/usage-policy.md#versions).
 
-Read [the architecture](docs/architecture.md) and [public API policy](docs/usage-policy.md). Keep the core dependency-free. Preserve exact decimal text and enforce sequencing before treating a view as live. Add TSDoc with examples, type tests for public inference, and deterministic tests for behavior changes. Keep the canonical quickstarts in `README.md` and `AGENTS.md` identical to the examples. Use `type(scope): lowercase summary` commits with no trailing punctuation.
+Name commits `type(scope): lowercase summary`. In a pull request, say what was wrong, what is different now and how you checked it.
 
-In a pull request, include the problem, behavior before and after, checks run, known limitations and any public protocol sources. Never publish or deploy as a verification step. Maintainers must configure Pages for Actions before using the Pages workflow.
+## Recorded messages
+
+`bun scripts/record-fixture.ts` replaces the ten recordings in `tests/fixtures` with new ones of BTC and ETH from every exchange. The first snapshots of OKX and Coinbase are cut to 20 levels per side, Binance's is requested with 20, and Kraken's with 10. Kraken's messages are stored as text, because its checksum counts zeros that a JSON object would lose. `tests/adapters.test.ts` expects the prices at the end of each recording. After recording, work out the new ones from the messages and update the test in the same commit. Never record private traffic.
 
 ## Releases
 
-1. For the first release, finalize the `0.1.0` notes in `CHANGELOG.md` and run the checks above. The package owner publishes that verified commit manually with `npm publish --access public` before pushing the `v0.1.0` tag.
-2. In the npm package settings, add a [trusted publisher](https://docs.npmjs.com/trusted-publishers/) for GitHub Actions. Use repository `avhn/depthbook`, workflow filename `release.yml` and environment `npm`. Allow `npm publish`. Configure it when the first automated publish is ready. That publish must succeed within two days of setup, and skipping `0.1.0` does not validate the publisher.
-3. For subsequent releases, bump `version` in `package.json`, add a `## X.Y.Z` section with release notes in `CHANGELOG.md` and run the checks above. Commit both changes together.
-4. For every release, tag the verified commit `vX.Y.Z` to match `package.json` and push the tag to `origin`. The workflow runs CI, publishes with provenance only if the version is missing from npm, then creates the GitHub Release from the matching changelog section. Reruns leave existing releases alone.
+1. Set `version` in `package.json` and add a `## X.Y.Z` section to `CHANGELOG.md`. Run `bun run verify` and `bun run smoke`, and commit both files together.
+2. Tag that commit `vX.Y.Z` and push the tag. The release workflow runs CI, publishes to npm with provenance and creates the GitHub release from the changelog section. Running it again is safe, because it skips what already exists.
+
+npm accepts the workflow as a [trusted publisher](https://docs.npmjs.com/trusted-publishers/), which is set up in the settings of the package on npmjs.com: repository `avhn/depthbook`, workflow `release.yml`, environment `npm`. If publishing fails with `ENEEDAUTH`, that entry is missing or has expired. Add it again and rerun the failed job.

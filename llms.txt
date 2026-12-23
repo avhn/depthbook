@@ -1,18 +1,118 @@
 # depthbook
 
-> Headless TypeScript level 2 order book engine for public exchange WebSocket feeds, with optional React hooks, ladders and depth charts.
+> Realtime level 2 order books from public exchange WebSocket feeds, for TypeScript and React. ESM only, no runtime dependencies, no API keys. For display, monitoring and tests, not for trading.
 
-Use createOrderBook from depthbook with binance, okx, coinbase, kraken or bybit from the matching subpath. Kraken verifies a live unsigned CRC32 over the best 10 raw asks followed by bids and requires JSON.parse reviver context.source. Bybit uses increasing update IDs and authoritative replacement snapshots, not a checksum. Call start, check getSnapshot().status.state for live, read getView and call close on teardown. The core has no runtime dependencies. No private account data, credentials or order submission. For educational displays, not execution or financial infrastructure.
+An order book arrives as one snapshot followed by changes. depthbook checks every message by the rules of its exchange, hides all prices once it finds something missing, reconnects and rebuilds the book. You do not write any of that.
+
+## Use the simulated market unless live prices are needed
+
+```ts
+import { createOrderBook } from "depthbook";
+import { createMockFeed } from "depthbook/testing";
+
+const feed = createMockFeed();
+const book = createOrderBook(feed.options); // no network
+book.start();
+feed.injectGap(); // lose one update, to see the book recover
+```
+
+## Connect to an exchange
+
+| Exchange | Adapter and import                       | Symbol     | `adapterOptions`                                                                                        |
+| -------- | ---------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
+| Binance  | `binance` from `"depthbook/binance"`     | `BTCUSDT`  | `limit`: 5, 10, 20, 50, 100, 500, 1000 (default), 5000, 7500. `speed`: 100 (default) or 1000 ms          |
+| OKX      | `okx` from `"depthbook/okx"`             | `BTC-USDT` | None, always 400 levels                                                                                 |
+| Coinbase | `coinbase` from `"depthbook/coinbase"`   | `BTC-USD`  | None, always the full book                                                                              |
+| Kraken   | `kraken` from `"depthbook/kraken"`       | `BTC/USD`  | `depth`: 10, 25, 100 (default), 500, 1000                                                               |
+| Bybit    | `bybit` from `"depthbook/bybit"`         | `BTCUSDT`  | `depth`: 1, 50 (default), 200, 1000                                                                     |
+
+```ts
+import { createOrderBook } from "depthbook";
+import { kraken } from "depthbook/kraken";
+
+const book = createOrderBook({ adapter: kraken, symbol: "BTC/USD", adapterOptions: { depth: 500 } });
+book.on("error", (error) => console.warn(error.code, error.message));
+book.subscribe(() => {
+  if (book.getSnapshot().status.state !== "live") return;
+  const { bids, asks, mid, spread } = book.getView({ levels: 10, grouping: "0.5" });
+  console.log(bids[0]?.price, asks[0]?.price, mid, spread);
+});
+book.start();
+// Later, once: book.close();
+```
+
+A symbol that is only known at runtime has to be uppercase and cast: `symbol.toUpperCase() as BinanceSymbol`. For a list of markets on different exchanges, use the type `OrderBookOptions[]`. It takes any text as a symbol, so a typo there shows up as `rejected` when the book runs.
+
+## What you get back
+
+- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null.
+- A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw.
+- `getSnapshot()` returns `{ status, version, updates, seq, ts, checksum }`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
+- Both return the same object until something changes, so they are safe for `useSyncExternalStore` and memoization.
+- `status.state` is `idle`, `connecting`, `buffering`, `snapshot`, `replaying`, `live`, `stale`, `error`, `resyncing` or `closed`. `stale`, `error` and `resyncing` carry `error`, and `resyncing` also has `attempt` and `delay`.
+
+## Errors
+
+| `error.code` | Meaning                                                                    | Afterwards                      |
+| ------------ | -------------------------------------------------------------------------- | ------------------------------- |
+| `rejected`   | The exchange refuses the symbol, or the adapter refuses the options or the runtime | Stops. `start()` tries again    |
+| `gap`        | An update is missing or out of order                                       | Reconnects by itself            |
+| `checksum`   | The book does not match the exchange's checksum                            | Reconnects by itself            |
+| `transport`  | The socket, the snapshot request or the exchange failed                    | Reconnects by itself            |
+| `stale`      | Nothing usable arrived for `staleMs` (30000 by default)                    | Reconnects by itself            |
+| `invalid`    | A message could not be read                                                | Reconnects by itself            |
+| `listener`   | One of your listeners threw                                                | Keeps running                   |
+
+In a browser, an unknown Binance symbol is `transport` instead of `rejected`, because Binance does not let web pages read its answer.
+
+`getView` throws at its caller, and the book keeps running: a `BookError` with the code `invalid` if `grouping` is not positive decimal text, a `RangeError` if `levels` is not a positive integer.
+
+## React
+
+```tsx
+"use client";
+import { coinbase } from "depthbook/coinbase";
+import { DepthChart, OrderBookLadder, useOrderBook } from "depthbook/react";
+import "depthbook/react/styles.css";
+
+export function Market() {
+  const view = useOrderBook({ adapter: coinbase, symbol: "BTC-USD" }, { levels: 25 });
+  return (
+    <>
+      <DepthChart view={view} />
+      <OrderBookLadder view={view} />
+    </>
+  );
+}
+```
+
+- Given options, a hook opens its own connection and closes it on unmount. Given a book, it only reads. Two hooks with options are two connections: to share one, create the book with `useMemo`, call `start` and `close` in an effect and pass the book to every hook. A "try again" button after `rejected` needs a book of your own too, for its `start`.
+- `useOrderBook(book, {}, (view, snapshot) => snapshot.status)` renders again only when the selected value has changed. Return a primitive or a stable object.
+- `useOrderBookLadder(book, { levels, grouping })` gives rows with `key`, `side`, `fraction` and display text for your own markup. It needs no DOM.
+
+## Common mistakes
+
+- Reading prices without checking for `live`, or keeping the last ones on screen while the book reconnects.
+- `grouping: 0.5`. It is text: `grouping: "0.5"`.
+- Adding reconnect, sequence or checksum logic around the book. The book does all three. Listen to `error` and `resync` to tell the user.
+- Calling `createOrderBook` while rendering without `useMemo`, which makes a new, empty book on every render.
+- Using a formatted price as a React key. Use `row.key` or `row.price`.
+- Importing from `depthbook/dist`. Only the paths in this file are public.
+- Connecting to real exchanges in automated tests. Use `createMockFeed()` or `createReplay()` from `"depthbook/testing"`.
+- Using it for orders, balances or trading decisions. The library has nothing for them.
 
 ## Guides
 
-- [Quickstart and FAQ](https://github.com/avhn/depthbook#readme)
-- [API](https://github.com/avhn/depthbook/blob/main/docs/api.md)
-- [Recipes for custom adapters, React, Next.js, testing and server-side use](https://github.com/avhn/depthbook/blob/main/docs/recipes.md)
-- [Synchronization and numeric limits](https://github.com/avhn/depthbook/blob/main/docs/architecture.md)
-- [Compatibility and usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md)
+The same files are in the npm package, next to this one in `docs/`.
+
+- [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md): every export with its type
+- [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
+- [Architecture](https://github.com/avhn/depthbook/blob/main/docs/architecture.md): sequence rules per exchange, precision, limits
+- [Usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md): supported runtimes, versions, exchange terms
 - [Benchmarks](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md)
-- [Interactive demo](https://avhn.github.io/depthbook/): Mock > Stress compares applied updates and React commits with frame coalescing on and off.
-- [React Native example](https://github.com/avhn/depthbook/tree/main/examples/expo): Expo app with headless hooks and native lists. Bundled for iOS and Android, not device-tested.
-- [Release procedure](https://github.com/avhn/depthbook/blob/main/CONTRIBUTING.md#releases): The owner publishes 0.1.0 manually before tagging. Matching version tags run CI, skip existing npm versions and create GitHub Releases from the changelog.
-- [Agent guide](https://github.com/avhn/depthbook/blob/main/AGENTS.md)
+
+## Optional
+
+- [Demo](https://avhn.github.io/depthbook/)
+- [Expo example](https://github.com/avhn/depthbook/tree/main/examples/expo): native lists on the headless hooks
+- [Working on depthbook itself](https://github.com/avhn/depthbook/blob/main/AGENTS.md)

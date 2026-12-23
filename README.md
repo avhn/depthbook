@@ -1,36 +1,36 @@
-# depthbook
+<h1 align="center"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/logo.svg" width="88" height="88" alt=""><br>depthbook</h1>
 
-depthbook is a TypeScript library for building realtime order books (market depth) in the browser and React from exchange WebSocket feeds.
+<p align="center">
+  Realtime order books from public exchange feeds, for TypeScript and React.
+</p>
 
-[![CI on main](https://github.com/avhn/depthbook/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/avhn/depthbook/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/npm/v/depthbook)](https://www.npmjs.com/package/depthbook)
-[![Minified and gzipped bundle size](https://img.shields.io/bundlejs/size/depthbook)](https://bundlejs.com/?q=depthbook)
-[![TypeScript types included](https://img.shields.io/badge/types-included-3178c6)](package.json)
-[![License: MIT](https://img.shields.io/badge/license-MIT-087259)](LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
+  <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
+  <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
+  <a href="#size"><img alt="Core: 4.5 kB gzip" src="https://img.shields.io/badge/core-4.5%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
+</p>
 
-[Interactive demo](https://avhn.github.io/depthbook/) | [API](docs/api.md) | [Architecture](docs/architecture.md) | [Benchmarks](docs/benchmarks.md) | [Release notes](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) | [Usage policy](docs/usage-policy.md)
+An exchange sends its order book as one snapshot followed by a stream of changes. Miss a single change and the prices on screen are wrong, with nothing to tell you so.
 
-[![Simulated BTC/USDT order book with a cumulative depth chart above ten levels of bids and asks](https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png)](https://avhn.github.io/depthbook/)
+**depthbook checks every message by the rules of its exchange and shows no prices once it finds one missing.** It then reconnects and rebuilds the book from a new snapshot. Binance, OKX, Coinbase, Kraken and Bybit are built in, and no account or API key is needed.
 
-Start with the demo's offline **Mock** feed. Click **Inject gap** to see the book discard untrusted prices, reconnect and rebuild. Switch to **Live** for public BTC or ETH markets. No accounts or API keys.
+[![Simulated BTC/USDT order book: a cumulative depth chart above ten levels of bids and asks](https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png)](https://avhn.github.io/depthbook/)
+
+The [demo](https://avhn.github.io/depthbook/) starts with a simulated market. Press **Inject gap** to watch the book drop its prices and recover, or **Live** for the real thing.
 
 ## Install
 
-Choose one command when the package is published. For this unreleased checkout see [Local development](#local-development).
-
 ```sh
-bun add depthbook
 npm install depthbook
-pnpm add depthbook
 ```
 
-React 18 or newer is an optional peer for `depthbook/react`. The core has no runtime dependencies. The package is ESM only.
+ESM only, with types. React 18 or newer is optional and needed only for `depthbook/react`.
 
-## 30-second quickstart
+## Quick start
 
-### TypeScript: print the best bid and ask
-
-Save as `top.ts` and run `bun top.ts`. The example logs for 15 seconds. In an application, retain the function returned by `watchTop()` and call it when the screen closes.
+Print the best bid and ask on Binance for 15 seconds. Save this as `top.mts`, then run `bun top.mts`, or `node top.mts` with Node.js 24.2 or newer, which has `import.meta.main`:
 
 ```ts
 import { createOrderBook } from "depthbook";
@@ -50,9 +50,7 @@ export function watchTop() {
 if (import.meta.main) setTimeout(watchTop(), 15000);
 ```
 
-### React: render a ladder
-
-Mount `Market` as a client component. Passing options lets the hook own the connection. For several consumers, create one book, start it in the owner, pass it to each hook and close it on cleanup. Omit the CSS import for an unstyled table.
+Or show 25 levels of an OKX market in React. The hook connects when the component mounts and disconnects when it unmounts:
 
 ```tsx
 import { okx } from "depthbook/okx";
@@ -65,103 +63,115 @@ export function Market() {
 }
 ```
 
-## Features
+## Exchanges
 
-- Apply each absolute size immediately. Zero removes a price. Raw rows retain the feed's decimal strings.
-- Project best-first ladders, grouped ticks, cumulative totals, max depth, spread, midpoint and imbalance. Repeated reads reuse the same view until data changes.
-- Observe connection phases, stale data, sequence gaps and retries through typed events. Inject a clock, socket factory and REST loader for offline tests.
-- Use `useOrderBookLadder` for custom markup or opt into virtualized tables, a high-DPI canvas depth chart and a status badge.
-- Test your UI with `createMockFeed()` or replay recorded JSON using `createReplay()` from `depthbook/testing`.
+| Import               | Symbol     | Levels per side                            | How a missing message is noticed                                         |
+| -------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------------------------ |
+| `depthbook/binance`  | `BTCUSDT`  | 1000 at first, up to 7500 with `limit`     | Update ranges have to join up, starting at the snapshot                  |
+| `depthbook/okx`      | `BTC-USDT` | 400                                        | Each update names the one before it                                      |
+| `depthbook/coinbase` | `BTC-USD`  | All                                        | One sequence counts every message on the connection                      |
+| `depthbook/kraken`   | `BTC/USD`  | 100. Also 10, 25, 500 or 1000 with `depth` | A checksum over the ten best levels                                      |
+| `depthbook/bybit`    | `BTCUSDT`  | 50. Also 1, 200 or 1000 with `depth`       | Update numbers must grow but may skip, so a lost update can go unnoticed |
 
-## Supported exchanges
+All five are spot markets, read from public channels. Prices appear within a few seconds of `start()`. Binance takes the longest, because its snapshot is a separate request. The exact rules are in [architecture](docs/architecture.md#rules-per-exchange).
 
-| Import               | Public feed                              | Example pair | Continuity                                                            |
-| -------------------- | ---------------------------------------- | ------------ | --------------------------------------------------------------------- |
-| `depthbook/binance`  | Spot diff depth and REST snapshot        | `BTCUSDT`    | Inclusive first range, strict next `U`                                |
-| `depthbook/okx`      | `books`, 400 levels per side             | `BTC-USDT`   | `prevSeqId` chain, signed CRC32 for legacy nonzero checksums          |
-| `depthbook/coinbase` | Advanced Trade `level2` and `heartbeats` | `BTC-USD`    | Connection-wide `sequence_num`, including control messages            |
-| `depthbook/kraken`   | Spot v2 `book`                           | `BTC/USD`    | Live unsigned top-10 CRC32; sequence is a local counter               |
-| `depthbook/bybit`    | Spot v5 `orderbook`                      | `BTCUSDT`    | Increasing delta `u`, full replacement on every snapshot, no checksum |
+Any other feed needs a function that returns its address and one that reads its messages. See [writing an adapter](docs/recipes.md#connect-your-own-exchange).
 
-The library does not place orders, authenticate users or provide durable history. Feeds may be unavailable depending on region, rate limits or browser policy. See [precision and feed limits](docs/architecture.md) before relying on a number.
+## When something goes wrong
 
-## Why depthbook
+| What happens                                             | What the book does                                                                        |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| An update is missing, or a checksum does not match       | Hides its prices, reconnects and starts from a new snapshot                               |
+| The connection breaks, or nothing arrives for 30 seconds | The same, waiting longer after each failure, up to 30 seconds                             |
+| The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live` |
+| The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. Call `start()` to try again      |
 
-| Concern        | Rolling your own                                                          | depthbook                                                                        |
-| -------------- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Resync         | Buffer the right frame interval, reject gaps and cancel obsolete requests | Per-connection sequencing, retry jitter and generation checks                    |
-| Checksums      | Preserve exact decimal text and handle exchange changes                   | Live Kraken top-10 CRC32 and legacy OKX CRC32 with an explicit unavailable state |
-| Rendering      | Separate ingestion from React updates                                     | Immediate writes, frame-coalesced subscriptions and selectors                    |
-| Virtualization | Manage scroll offsets, row keys and changing totals                       | Two fixed-height windows with price keys and overscan                            |
-| Accessibility  | Implement table structure, keyboard scrolling and text alternatives       | Labeled tables, focusable scroll regions, motion-aware CSS and chart summary     |
-| Types          | Connect each wire schema to UI code                                       | Inferred adapter options, typed events and readonly views                        |
+Whatever interrupts the book also reaches the `error` event, with a code to branch on and a message that names the market:
 
-## Alternatives
+```text
+gap        Binance BTCUSDT: Update 105887264579 does not follow 105887264519
+stale      Kraken BTC/USD: Waited 30000 ms for a snapshot
+rejected   Bybit NOPEUSDT: Invalid symbol :[orderbook.50.NOPEUSDT]
+```
 
-Choose an exchange SDK for account operations or broader venue-specific endpoints. Choose a charting library when you already have synchronized data and need a larger set of visualizations. A hand-rolled book can be simpler for a single static snapshot or a specialized protocol if you can own sequencing, reconnection and tests. For execution, use an independently audited data pipeline, not this display library.
+In a browser, an unknown Binance symbol is an exception. Binance does not let web pages read its answer, so the error is `transport`, the message says that the symbol may be wrong, and the book keeps trying.
+
+The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is: `connecting`, `live`, `resyncing` with the reason and the delay, and so on. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns it into a sentence.
+
+## Reading the book
+
+`book.getView({ levels: 20, grouping: "0.5" })` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one.
+
+Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are ordinary numbers for display. `book.close()` disconnects and empties the book, and `start()` opens it again.
+
+`subscribe` calls you at most once per display frame, however many messages arrive. In one run of the demo's **Stress** mode in headless Chrome, with 2,000 updates per second and 50 levels per side, that made this difference:
+
+| One render per | Updates applied per second | React renders per second |
+| -------------- | -------------------------: | -----------------------: |
+| Display frame  |                      2,018 |                       60 |
+| Update         |                      1,158 |                    1,158 |
+
+It is a single short run. Repeat it on your machine with `bun run site:build && bun run site:test`.
+
+## React
+
+`useOrderBook` and `useOrderBookLadder` return plain data and need no DOM, so they also work in React Native. `OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made React components for the browser. The ladder mounts only the rows you can see and scrolls with the keyboard. The chart describes itself in text for screen readers. For a design of your own, build the rows with `useOrderBookLadder`.
+
+Every hook with options opens its own connection. To feed several components from one, create the book yourself and pass it to each hook, as in [this recipe](docs/recipes.md#share-one-connection-between-components). With a selector, the book renders a component again only when the value it picks has changed:
+
+```ts
+const mid = useOrderBook(book, {}, (view) => view.mid);
+```
+
+## Testing without a network
+
+`createMockFeed()` from `depthbook/testing` simulates a market and drops an update when you call `injectGap()`. `createReplay()` plays back recorded messages, one at a time. Both run the real engine, so your tests see the same states and errors as production. See [testing](docs/recipes.md#test-without-a-network).
+
+## Size
+
+Minified and gzipped, without React:
+
+| Import                                |          Size |
+| ------------------------------------- | ------------: |
+| `depthbook`                           |        4.5 kB |
+| One exchange                          | 1.0 to 1.6 kB |
+| `depthbook/react`, including the core |        7.1 kB |
+| `depthbook/testing`                   |        0.9 kB |
+
+CI fails when an import exceeds its budget or the size in this table.
 
 ## Compatibility
 
-| Target       | Scope                                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bun          | 1.5.0 is the development and test runtime.                                                                                                                      |
-| Node.js      | Target 24+ with native fetch and WebSocket, or inject a compatible transport.                                                                                   |
-| Browsers     | Modern ES2022 browsers with BigInt, WebSocket and fetch. Browser smoke tests use Chrome.                                                                        |
-| React 18/19  | Optional peer for hooks and web components. Tests run on the pinned React 19 release.                                                                           |
-| Modules      | ESM only, with declarations. CommonJS callers need dynamic import.                                                                                              |
-| React Native | [Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md) with headless hooks and native lists. Bundling verified, not device-tested. |
+| Runtime      | Notes                                                                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browsers     | ES2022 with BigInt, WebSocket and fetch. Tested in Chrome.                                                                                                                                   |
+| Node.js      | 22 or newer, which has WebSocket built in. The published build was run on 22.17, 24.4 and 26.13.                                                                                             |
+| Bun          | 1.5.0 runs the tests.                                                                                                                                                                        |
+| React        | 18 or newer. The tests run on 19.                                                                                                                                                            |
+| React Native | An [Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md) with native lists is type checked and bundled for iOS and Android. It has not been tried on a device. |
 
-See [recipes](docs/recipes.md) for shared stores, custom feeds, Next.js, offline testing and server-side usage. The [usage policy](docs/usage-policy.md) describes runtime assumptions and versioning.
+Kraken's checksum needs the numbers exactly as they were written. Reading them that way takes Chrome or Edge 114, Firefox 135, Safari 18.4, Node.js 21 or Bun 1.1.43. Hermes, the engine of React Native, cannot do it. There the adapter stops with `rejected` instead of guessing. [Details](docs/usage-policy.md#kraken).
 
-## FAQ
+## What it does not do
 
-### How do I build a live order book in React?
+- Place orders, sign requests or read balances. It has no private channels: use the exchange's own SDK for those.
+- Keep history. After a reconnect the book starts from a new snapshot.
+- Promise that prices are right. `live` means that no message is known to be missing, not that the exchange is correct or your network fast. Do not trade on it.
 
-Use the `Market` example above. For your own layout, `useOrderBookLadder(book, { levels: 20 })` returns bids, asks, stable row keys and a `getRowProps` function. The headless hook does not need a DOM; the supplied visual components do.
+## For coding agents
 
-### How do I keep a Binance order book in sync with the depth snapshot?
+The package contains [`llms.txt`](https://github.com/avhn/depthbook/blob/main/llms.txt), a one-page guide with the rules, the calls and the common mistakes. Point your agent at `node_modules/depthbook/llms.txt`. The guides it links to are in the package too, so it can read them offline.
 
-Subscribe first, then request the snapshot. Discard buffered ranges ending at or before `lastUpdateId`. The first applicable range must include `lastUpdateId + 1`. Each later range must start at the prior end plus one. A failed check clears the view and starts a new connection. See the [state machine](docs/architecture.md).
+## More
 
-### How do I validate the OKX order book checksum?
+- [API reference](docs/api.md)
+- [Recipes](docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
+- [Architecture](docs/architecture.md): the rules per exchange, precision and limits
+- [Usage policy](docs/usage-policy.md): versions, runtimes and exchange terms
+- [Benchmarks](docs/benchmarks.md)
+- [Changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md)
+- [Contributing](https://github.com/avhn/depthbook/blob/main/CONTRIBUTING.md)
 
-Do not compare the current fixed `0` to a computed CRC. [OKX deprecated that signal on 2026-06-23](https://www.okx.com/docs-v5/log_en/#2026-06-23-deprecation-of-checksum-field-in-order-book-channels). Validate `prevSeqId` instead. For older captures `okxChecksum(bids, asks)` interleaves the best 25 raw levels, preserving trailing zeros, and returns a signed 32-bit CRC. The adapter checks nonzero legacy values before publication.
+## License
 
-### How do I verify the Kraken order book checksum?
-
-The `kraken` adapter checks each snapshot and update automatically. Read `book.getSnapshot().checksum` for `verified`. To verify a capture yourself, call `krakenChecksum(bids, asks)` with the original best-first decimal pairs before grouping. It concatenates the best ten asks, then ten bids, strips decimal points and leading zeros, preserves trailing zeros and computes the [unsigned CRC32](https://docs.kraken.com/api/docs/guides/spot-ws-book-v2/). A mismatch clears the book and triggers a resync. The local sequence counter does not detect lost messages, and the checksum does not cover deeper levels.
-
-Kraken needs `JSON.parse` reviver `context.source`: Chrome/Edge 114+, Firefox 135+, Safari 18.4+, Bun 1.1.43+ or Node.js 21+. Without it, parsing fails with code `invalid` instead of validating rounded quantities. See [runtime requirements](docs/usage-policy.md#kraken-runtime-requirement).
-
-### How do I group order book price levels by tick size?
-
-Call `book.getView({ grouping: "0.05", levels: 20 })`. Bids round down and asks round up. Integer-scaled decimal math determines the buckets and sums quantities before the top 20 groups are selected. Spread and midpoint still use the raw quotes.
-
-### How do I avoid rerendering on every WebSocket message?
-
-Subscribe instead of triggering a render in each message handler. `useOrderBook(book, {}, view => view.mid)` selects only the midpoint. The store notifies at most once per frame and React compares selections with `Object.is`. Return a primitive or stable reference, not a new object on each notification.
-
-Try **Mock > Stress** in the [demo](https://avhn.github.io/depthbook/) and toggle **Coalesce to frames**. One headless Chrome run targeted 2,000 updates/s with 50 levels, native grouping and a 1440 x 850 viewport at DPR 2:
-
-| Coalescing | Applied updates/s | React commits/s | Chart and ladder render p95 |
-| ---------- | ----------------: | --------------: | --------------------------: |
-| On         |             2,018 |              60 |                      0.5 ms |
-| Off        |             1,158 |           1,158 |                      0.2 ms |
-
-These are short samples, not throughput guarantees. React Profiler measures render time per commit, not total CPU time or paint. Run `bun run site:build` and `bun run site:test` to compare on your machine.
-
-## Local development
-
-Use Bun 1.5.0. No network is needed for tests after dependency installation.
-
-```sh
-bun install --frozen-lockfile
-bun run typecheck
-bun run lint
-bun run format:check
-bun test --coverage
-bun run build
-bun run site:dev
-```
-
-Run `bun examples/top.ts` for public Binance quotes or `bun examples/index.html` for the React example. `bun run bench` measures local operations, not wire throughput. [Contributing](CONTRIBUTING.md) lists packaging, Chrome and live checks. [MIT license](LICENSE).
+[MIT](https://github.com/avhn/depthbook/blob/main/LICENSE). Exchange names belong to their owners, who are not involved in this project.

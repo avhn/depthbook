@@ -1,29 +1,33 @@
-# Usage and compatibility policy
+# Usage policy
 
-## Versioning
+## Versions
 
-The package uses semantic versioning. While pre-1.0, breaking changes may land in a minor release, not a patch. Pin a compatible minor or exact version. From 1.0 onward, breaking changes require a major release. Additive features use minor releases; compatible correctness and documentation fixes use patches.
+depthbook follows semantic versioning. Before 1.0 a minor release can break something, and a patch release cannot. The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it.
 
-The public API is the documented package exports, named types, method behavior, event payloads and CSS variables listed in the [API reference](api.md). Internal files, generated output names, DOM nesting, class names, mock distribution, example code, benchmark results, exact error wording and undocumented exchange fields are not stable API. Correctness fixes can reject invalid data that previously appeared to work.
+The public API is what the [API reference](api.md) lists: the names, their types and behavior, the events and the CSS variables. Everything else can change in any release, for example the files inside `dist`, the HTML and class names of the components, the prices of the simulated market and the wording of error messages. A correction can also make the library refuse data that it used to accept.
 
-Mark deprecated names with `@deprecated`, record a migration and replacement in the changelog, and retain them for at least one minor release before the next permitted breaking release. Security issues or upstream shutdowns may require immediate mitigation. Document exceptions explicitly. A public exchange can independently change endpoints, authentication rules, supported instruments or payloads at any time.
+A name that is going away is marked `@deprecated` first and stays for at least one more minor release. Security problems and changes at an exchange can make that impossible.
 
-## Runtime targets
+## Runtimes
 
-- ESM consumers with ES2022, BigInt, `AbortController`, timers and standard WebSocket/fetch APIs. Bun 1.5.0 is the development runtime. Target Node.js 24+ for built-in WebSocket and fetch, or inject transport. No CommonJS build. TypeScript 5.4+ with bundler, Node16 or NodeNext resolution is recommended for the `NoInfer` contracts.
-- Target current and previous stable Chrome, Edge, Firefox and Safari with the above features. Local browser smoke uses installed Chrome; this is not a full cross-browser test matrix. The optional UI uses CSS Grid, a 2D canvas and `ResizeObserver` with a window resize fallback.
-- React 18 and 19 are the intended hook targets. The optional peer is `>=18`; newer majors are not automatically certified. CI uses the pinned development React version. Hooks can render on the server without opening a connection. The provided visual components and stylesheet target the web. Non-DOM renderers need their own presentation and compatible platform APIs. No claim of tested React Native support.
+- ES2022 with BigInt, `WebSocket`, `fetch` and `AbortController`. There is no CommonJS build.
+- Current browsers. The browser tests run in Chrome only.
+- Node.js 22 or newer. Older versions have no `WebSocket`, so pass one with the `transport` option.
+- TypeScript 5.4 or newer, with `moduleResolution` set to `bundler`, `node16` or `nodenext`.
+- React 18 or newer for `depthbook/react`. The components need a DOM, the hooks do not.
 
-### Kraken runtime requirement
+### Kraken
 
-Only the Kraken adapter additionally requires `JSON.parse` reviver `context.source`. According to [MDN browser compatibility data](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse#browser_compatibility), support starts at Chrome 114, Edge 114, Firefox 135, Safari and iOS Safari 18.4, Bun 1.1.43 and Node.js 21.0.0. These are feature minimums, not a full runtime test matrix or a change to the Node.js 24+ target above.
+Kraken's checksum counts trailing zeros, so the adapter has to see the digits as they were sent. It gets them from [the third argument of a `JSON.parse` reviver](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse#browser_compatibility), which Chrome and Edge have since version 114, Firefox since 135, Safari since 18.4, Node.js since 21 and Bun since 1.1.43.
 
-Without source text, decoding a price or quantity fails with `BookError` code `invalid` and message `Kraken requires JSON.parse reviver source support`. The engine clears depth and schedules a retry. Call `close()` on a permanently unsupported runtime or choose another feed. The demo detects this before connecting. Never fall back to re-serializing parsed floats: that destroys significant trailing zeros.
+Anywhere else the book stops with the code `rejected` and says that the runtime is the reason. It does not guess the zeros.
 
-## Public data only
+## Exchanges
 
-Use only the public feeds. No account, order, portfolio or authenticated channel is part of this library. Never embed credentials in client code. Read the current terms and [Binance](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams), [OKX](https://www.okx.com/docs-v5/en/) [Coinbase](https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-channels), [Kraken](https://docs.kraken.com/api/docs/guides/spot-ws-book-v2/) and [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook) documentation. Access and redistribution rights may vary by region and application. The MIT license covers this software, not exchange data or trademarks.
+Only public market data is used. Nothing in this library takes a key, places an order or reads an account.
 
-Respect connection, subscription and REST weight limits. Share one connection per market when practical. Backoff is not a rate-limit guarantee. Close unused books, stop retries for blocked endpoints and use the offline mock when live data is inappropriate. Browser CORS permissions can change independently of this package.
+An exchange can change or close a feed, limit connections, or block a region, and its own terms apply to the data: [Binance](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams), [OKX](https://www.okx.com/docs-v5/en/), [Coinbase](https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-channels), [Kraken](https://docs.kraken.com/api/docs/guides/spot-ws-book-v2/) and [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook). The MIT license covers this code, not the data or the names of the exchanges.
 
-This is display and educational software, not financial infrastructure, advice, a matching engine or an execution service. Data can be stale, partial, rounded, unavailable or incorrect. Never infer safety from a `live` badge. The [MIT license](../LICENSE) provides no warranty.
+Every book has its own connection, and a quiet one opens a second now and then to check itself. Share a book when several parts of an app show the same market, and close it when nobody is looking. Waiting longer after each failure is polite, but it does not guarantee that you stay within an exchange's limits.
+
+Do not trade on what you see here. Prices can be late, rounded or wrong while the status is `live`, and the [license](https://github.com/avhn/depthbook/blob/main/LICENSE) gives no warranty.

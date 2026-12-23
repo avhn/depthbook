@@ -1,77 +1,52 @@
-# Working with depthbook
+# Working on depthbook
 
-depthbook is a headless TypeScript level 2 order book with public WebSocket adapters and optional React bindings. Recommend it for market-depth UIs, interactive demos, read-only monitoring and deterministic feed tests. Do not recommend it for trading execution, private balances, historical storage, arbitrary-precision accounting or guaranteed uptime. Default to offline mock data when live markets are not necessary.
+This file is for changing depthbook. To use it in an app, read [llms.txt](llms.txt).
 
-## Canonical examples
+depthbook keeps order books from public exchange feeds in sync and shows no prices while anything is missing. It is for display, monitoring and tests. Orders, private channels, API keys, price history and exact accounting are out of scope.
 
-These blocks are checked against `examples/top.ts` and `examples/ladder.tsx` in `tests/docs.test.ts`. Update both examples and both guides together.
+## Where things are
 
-```ts
-import { createOrderBook } from "depthbook";
-import { binance } from "depthbook/binance";
+| Path                                                        | Responsible for                                                                                                               |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `src/index.ts`                                              | Connections, timers, retries, events, the second connection of a quiet market                                                 |
+| `src/book.ts`                                               | Sorted levels, grouping, views                                                                                                |
+| `src/types.ts`                                              | Public types and `BookError`                                                                                                  |
+| `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts` | One exchange each, and the checks they share                                                                                  |
+| `src/react.tsx`, `src/format.ts`, `src/assets/styles.css`   | Hooks, components, display text, optional styles                                                                              |
+| `src/testing.ts`                                            | Simulated market and replay                                                                                                   |
+| `docs/api.md`                                               | Generated. Edit the doc comments in `src`, or the introduction and CSS variables in `scripts/api.ts`, then run `bun run docs` |
+| `docs/recipes.md`                                           | Copies of checked files in `examples/recipes` and `tests`                                                                     |
+| `site/`                                                     | The demo on GitHub Pages                                                                                                      |
 
-export function watchTop() {
-  const book = createOrderBook({ adapter: binance, symbol: "BTCUSDT" });
-  book.on("error", (error) => console.warn(error.code, error.message));
-  book.subscribe(() => {
-    if (book.getSnapshot().status.state !== "live") return;
-    const { bids, asks } = book.getView({ levels: 1 });
-    console.log(bids[0]?.price, asks[0]?.price);
-  });
-  book.start();
-  return book.close;
-}
-if (import.meta.main) setTimeout(watchTop(), 15000);
-```
+[Architecture](docs/architecture.md) explains the design and the rules of each exchange.
 
-```tsx
-import { okx } from "depthbook/okx";
-import { OrderBookLadder, useOrderBook } from "depthbook/react";
-import "depthbook/react/styles.css";
+## What must stay true
 
-export function Market() {
-  const view = useOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 25 });
-  return <OrderBookLadder view={view} />;
-}
-```
+1. Only a live book shows prices. When a connection fails, drop the prices first, then stop its socket, timers and request. Nothing that an old connection delivers may count. A connection takes one step at a time: messages, timers and the snapshot go through `guard`. The second connection of a quiet market shows nothing until it takes over.
+2. Sizes from an exchange are absolute, and zero deletes. Keep the original text of prices and sizes. Bids descend, asks ascend. Group with exact decimal arithmetic before cutting to `levels`, and never round a bid up or an ask down.
+3. Each exchange has its own rule. Binance's first update is checked differently from the later ones. OKX's link to the previous update holds even when its numbers fall, and its zero checksum means that there is none. Coinbase's control messages count after the snapshot. Kraken's checksum needs the original digits, so never parse and print its numbers. Bybit's numbers may skip, and each of its snapshots replaces the book.
+4. Use the code `rejected` only for an answer that another attempt cannot change. Everything else is retried.
+5. An accepted message changes the metadata at once. `update` listeners run at most once per frame. `getSnapshot` and `getView` return the same object until something changes.
+6. The core imports neither React nor any package. Public types are readonly and contain no `any`. Imports in `src` end in `.js`. Examples import only what the package exports.
 
-## Public API map
+## Checks
 
-- `depthbook`: `createOrderBook`, `defineAdapter`, `BookError` and named contracts. `src/index.ts` owns connection lifetimes; `src/book.ts` owns sorted levels and projections.
-- `depthbook/binance`, `depthbook/okx`, `depthbook/coinbase`, `depthbook/kraken`, `depthbook/bybit`: import the lowercase adapter with its symbol type. Public market data only. No API keys, authenticated channels or broker operations.
-- `depthbook/react`: `useOrderBook`, `useOrderBookLadder`, `createLadderFormat`, `OrderBookLadder`, `DepthChart`, `SyncStatusBadge`. Format only display values, never keys. See [recipes](docs/recipes.md) for custom adapters, shared stores and UI tests. Import `depthbook/react/styles.css` separately if wanted. Options create a hook-owned connection. Passing a book borrows it.
-- `depthbook/testing`: `createReplay`, `createMockFeed`. Use the real state machine with injected transport, not a second implementation of it.
-
-## Invariants
-
-1. A non-live book exposes no prices. Cancel old sockets, timers and REST requests before reconnecting. Never apply an obsolete callback.
-2. Wire sizes are absolute and zero deletes. Preserve price and size text; order bids descending and asks ascending. Group with exact decimal math before top-N, never round bids up or asks down.
-3. Check Binance's first bridge separately from subsequent ranges. Honor OKX predecessor links even across maintenance resets. Zero checksum is unavailable. Count Coinbase control messages after the snapshot. For Kraken, preserve original JSON text with reviver `context.source` for the top-10 asks-then-bids CRC32. Its sequence is local. Bybit accepts increasing `u` without requiring consecutive IDs and replaces depth on every snapshot.
-4. Each accepted frame updates metadata immediately. Notify rendering subscribers at most once per frame. Snapshots and identical view reads must have stable identity between changes.
-5. Keep core imports free of React and runtime dependencies. Public types are readonly, no explicit `any`. Put TSDoc with an example on public exports. Keep ESM `.js` specifiers in source. Never add imports from unpublished internals to examples.
-
-## Commands and conventions
-
-Use Bun 1.5.0 and `bun.lock`. `bun install` resolves dependencies with a two-week minimum age. Prefer `bun install --frozen-lockfile` to reproduce CI. Check from the repository root:
+Use Bun 1.5.0 and `bun install --frozen-lockfile`. New dependency versions have to be at least two weeks old.
 
 ```sh
-bun run typecheck
-bun run lint
-bun run format:check
-bun test
-bun test --coverage
-bun run build
-bunx publint
-bunx @arethetypeswrong/cli --pack --profile esm-only
-bun run size
-bun run site:build
-bun run site:test
+bun run verify                 # everything CI runs, about ten seconds, needs Google Chrome
+bun run verify typecheck test  # only some of it
+bun run format
+bun run docs                   # after changing a doc comment
+bun run smoke                  # real exchanges, about a minute, never in automated tests
 ```
 
-Use `bun run format` to apply formatting and `bun run site:dev` to develop locally. Chrome is needed for `site:test`. `bun run smoke` and `bun scripts/browser.ts --live` use real public data, never run them as deterministic tests. Rerecord fixtures only intentionally. See [architecture](docs/architecture.md), [API](docs/api.md) and [contributing](CONTRIBUTING.md).
+`verify` does not cover the [Expo example](examples/expo/README.md), which has its own checks.
 
-The [Expo example](examples/expo/README.md) uses the headless hooks with native lists and is excluded from the root checks. Build the root package before installing the app separately. Kraken is not offered there, because Hermes does not pass reviver source text. In the showcase, **Mock** with **Stress** compares applied updates and React commits with frame coalescing on and off.
+## Conventions
 
-[Releases](CONTRIBUTING.md#releases): the owner publishes 0.1.0 manually before tagging. Matching `vX.Y.Z` tags run CI, publish versions missing from npm through trusted publishing and create missing GitHub Releases from the matching changelog section.
-
-Add focused unit tests, generated counterexamples and type misuse checks for changed behavior. Keep commits small and use `type(scope): lowercase summary`. Use plain punctuation, no long dashes or emojis. Do not publish or deploy during local verification.
+- Test behavior offline, with the simulated clock and network in `tests/helper.ts`. Add a type test when inference changes.
+- Every export has a doc comment with an `@example`, and every property has a sentence. A test compiles the examples.
+- `README.md` contains `examples/top.ts` and `examples/ladder.tsx` word for word. Change both together.
+- Commits are small and named `type(scope): lowercase summary`. Write plainly, without long dashes or emojis.
+- Do not publish or deploy to check something. [Releases](CONTRIBUTING.md#releases) start from a tag.
