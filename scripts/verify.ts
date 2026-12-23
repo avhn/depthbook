@@ -25,6 +25,7 @@ const gates: readonly Gate[] = [
   },
   { name: "size", command: script("size"), needs: ["build"] },
   { name: "consumer", command: script("consumer"), needs: ["build"] },
+  { name: "node", command: ["node", "--test", "tests/node.mjs"], needs: ["build"] },
   {
     name: "example",
     command: [bun, "build", "examples/index.html", "--outdir", "examples/dist", "--production"],

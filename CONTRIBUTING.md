@@ -1,19 +1,19 @@
 # Contributing
 
-You need [Bun](https://bun.com) 1.5.0 and Google Chrome. An exchange account is not needed.
+You need [Bun](https://bun.com) 1.5.0, Node.js 22 or newer and Google Chrome. An exchange account is not needed.
 
 ```sh
 bun install --frozen-lockfile
 bun run verify
 ```
 
-`verify` runs what CI runs: types, lint, format, tests, the build, two package checks, bundle sizes and the demo in Chrome. It takes about ten seconds. To run only some of it, name the checks, as in `bun run verify typecheck test`.
+`verify` runs what CI runs: types, lint, format, tests, the build, two package checks, bundle sizes, the built package in Node.js and the demo in Chrome. It takes about ten seconds. To run only some of it, name the checks, as in `bun run verify typecheck test`.
 
 ## While you work
 
 - `bun run site:dev` serves the demo, and `bun examples/index.html` serves the small React example.
 - `bun scripts/images.ts` draws the pictures in the README and the link preview again. Run `bun run site:build` first.
-- `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`.
+- `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`. Three of them take real time: `tests/cli.test.ts` starts the command line as a process of its own, `tests/server.test.ts` answers requests, and `tests/node.mjs` connects the built package to a server on your computer, in Node.js.
 - `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.
 - `bun run smoke` opens a busy, a quiet and an unknown market on each exchange and takes about a minute. Run it when you change an adapter or the engine. If an exchange blocks your region, that is not a bug in the library.
 - `bun run bench` records half a minute of real trading and measures [what a book costs](docs/benchmarks.md).
