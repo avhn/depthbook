@@ -1,58 +1,118 @@
-import { Book } from "../src/book.js";
-import type { Frame, Level } from "depthbook";
-import { arch, cpus, platform, release } from "node:os";
+// What a book costs: record a busy market on each exchange for half a minute, then replay the
+// messages at full speed. Prints the table of docs/benchmarks.md. Connects to real exchanges.
+import { createOrderBook, type OrderBook, type OrderBookOptions, type Socket } from "depthbook";
+import { binance } from "depthbook/binance";
+import { bybit } from "depthbook/bybit";
+import { coinbase } from "depthbook/coinbase";
+import { kraken } from "depthbook/kraken";
+import { okx } from "depthbook/okx";
+import { arch, cpus } from "node:os";
 
-console.log(cpus()[0]?.model, arch(), platform(), release(), `Bun ${Bun.version}`);
-function measure(name: string, n: number, fn: (i: number) => void) {
-  for (let i = 0; i < 2000; i++) fn(i);
-  const samples = Array.from({ length: 5 }, () => {
-    const start = performance.now();
-    for (let i = 0; i < n; i++) fn(i);
-    return Math.round((n * 1000) / (performance.now() - start));
+const seconds = 30;
+const markets: OrderBookOptions[] = [
+  { adapter: binance, symbol: "BTCUSDT" },
+  { adapter: okx, symbol: "BTC-USDT" },
+  { adapter: coinbase, symbol: "BTC-USD" },
+  { adapter: kraken, symbol: "BTC/USD" },
+  { adapter: bybit, symbol: "BTCUSDT" },
+];
+
+interface Recording {
+  readonly rest: unknown;
+  readonly messages: readonly string[];
+}
+
+async function record({ adapter, symbol }: OrderBookOptions): Promise<Recording> {
+  const feed = adapter.connect(symbol);
+  const messages: string[] = [];
+  const socket = new WebSocket(feed.url);
+  socket.onmessage = ({ data }) => messages.push(String(data));
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = () => reject(new Error(`${adapter.name} did not answer`));
   });
-  console.log(name, samples.sort((a, b) => a - b)[2], "ops/s");
+  for (const text of feed.subscribe ?? []) socket.send(text);
+  const rest: unknown = feed.snapshot && (await (await fetch(feed.snapshot.url)).json());
+  await Bun.sleep(seconds * 1000);
+  socket.close();
+  return { rest, messages };
 }
-const book = new Book();
-function rows(sign: number) {
-  return Array.from({ length: 1000 }, (_, i): Level => [
-    (50000 + ((i + 1) * sign) / 10).toFixed(1),
-    "1.25",
-  ]);
+
+async function replay(
+  options: OrderBookOptions,
+  { rest, messages }: Recording,
+  read?: (book: OrderBook) => void,
+) {
+  const socket: Socket = {
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    send() {},
+    close() {},
+  };
+  const book = createOrderBook({
+    ...options,
+    transport: { socket: () => socket, fetch: () => Promise.resolve(rest) },
+    // Time stands still, and nobody is told about updates.
+    scheduler: { after: () => () => {}, frame() {}, now: () => 0, random: () => 0 },
+  });
+  book.start();
+  const opened = performance.now();
+  socket.onopen?.();
+  // The snapshot request answers after two microtasks.
+  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  let live = 0;
+  for (const data of messages) {
+    socket.onmessage?.({ data });
+    if (live) read?.(book);
+    else if (book.getSnapshot().status.state === "live") live = performance.now();
+  }
+  const { status, updates } = book.getSnapshot();
+  if (status.state !== "live") throw new Error(`${options.adapter.name} ended as ${status.state}`);
+  return { book, updates, start: live - opened, run: performance.now() - live };
 }
-const snapshot: Frame = { kind: "snapshot", seq: 0, ts: 0, bids: rows(-1), asks: rows(1) };
-book.apply(snapshot);
-const changes = Array.from({ length: 2000 }, (_, i): Frame => ({
-  kind: "delta",
-  seq: i,
-  ts: i,
-  bids: [[snapshot.bids[i % 1000]![0], i < 1000 ? "0" : "1.25"]],
-  asks: [],
-}));
-function apply(i: number) {
-  book.apply(changes[i % 2000]!);
+
+async function measure(options: OrderBookOptions, recording: Recording) {
+  async function time(read?: (book: OrderBook) => void) {
+    // The fastest of many rounds. Whatever takes longer is the work of the compiler or of another
+    // program.
+    let best = { start: Infinity, run: Infinity };
+    for (let round = 0; round < 40; round++) {
+      const { book, start, run } = await replay(options, recording, read);
+      book.close();
+      best = { start: Math.min(best.start, start), run: Math.min(best.run, run) };
+    }
+    return best;
+  }
+  const plain = await time();
+  const view = await time((book) => book.getView({ levels: 20 }));
+  const grouped = await time((book) => book.getView({ levels: 20, grouping: "10" }));
+
+  const books: OrderBook[] = [];
+  Bun.gc(true);
+  const before = process.memoryUsage().heapUsed;
+  for (let count = 0; count < 5; count++) books.push((await replay(options, recording)).book);
+  Bun.gc(true);
+  const memory = (process.memoryUsage().heapUsed - before) / books.length;
+
+  const { updates } = books[0]!.getSnapshot();
+  const reading = ({ run }: { run: number }) => (Math.max(0, run - plain.run) / updates) * 1000;
+  return [
+    options.adapter.name,
+    (updates / seconds).toFixed(0),
+    `${plain.start.toFixed(1)} ms`,
+    `${(plain.run / seconds).toFixed(2)} ms`,
+    `${reading(view).toFixed(0)} us`,
+    `${reading(grouped).toFixed(0)} us`,
+    `${(memory / 1000).toFixed(0)} kB`,
+  ];
 }
-measure("delete/reinsert", 100000, apply);
-const replacements = changes.map((frame, i): Frame => ({
-  ...frame,
-  bids: [[frame.bids[0]![0], i < 1000 ? "2" : "1.25"]],
-}));
-function replace(i: number) {
-  book.apply(replacements[i % 2000]!);
+
+console.log(`${cpus()[0]?.model}, ${arch()}, Bun ${Bun.version}`);
+const recordings = await Promise.all(markets.map(record));
+const titles = "BTC on|Updates/s|First snapshot|One second|View|Grouped view|Memory".split("|");
+console.log(`| ${titles.join(" | ")} |\n|${" --- |".repeat(titles.length)}`);
+for (const [index, options] of markets.entries()) {
+  console.log(`| ${(await measure(options, recordings[index]!)).join(" | ")} |`);
 }
-measure("replace", 100000, replace);
-let sink = 0;
-measure("replace + top 20", 20000, (i) => {
-  replace(i);
-  sink += book.view().maxTotal;
-});
-measure("replace + top 20 grouped by 1", 4000, (i) => {
-  replace(i);
-  sink += book.view({ grouping: "1" }).maxTotal;
-});
-const map = new Map(snapshot.bids.map(([p, s]) => [Number(p), s]));
-measure("baseline: replace + sort 1000 bids only", 10000, (i) => {
-  const [price, size] = replacements[i % 2000]!.bids[0]!;
-  map.set(Number(price), size);
-  sink += [...map.keys()].sort((a, b) => b - a)[19]!;
-});
-if (!sink) throw new Error("No results");

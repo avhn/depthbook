@@ -1,17 +1,23 @@
-# Local book benchmarks
+# What a book costs
 
-Reproduce with `bun install --frozen-lockfile` and `bun run bench`. The [harness](https://github.com/avhn/depthbook/blob/main/scripts/bench.ts) measures synchronous in-memory operations, not WebSocket throughput, React rendering or exchange latency.
+`bun run bench` records the messages of half a minute of BTC trading on every exchange and replays them at full speed. The numbers below are from 23 December 2026, on an Apple M4 Pro with Bun 1.5.0, and each is the fastest of 40 rounds. They cover everything from the text of a message to the updated book: reading the JSON, checking the sequence, sorting the levels and verifying Kraken's checksum. The network and the rendering are not included.
 
-Measured 2026-12-19 on Apple M4 Pro, arm64, Darwin 27.2.0, Bun 1.5.0. Median of five timed samples following 2,000 warmup operations per case. Initial depth: 1,000 bids and 1,000 asks spaced 0.1 apart. Each delta changes one bid. Inputs are prebuilt. No network, JSON parsing, checksum or subscriber scheduling is included.
+| BTC on   | Updates per second | Processor time per second | First snapshot | Reading 20 rows | Reading 20 groups | Memory |
+| -------- | -----------------: | ------------------------: | -------------: | --------------: | ----------------: | -----: |
+| Binance  |                 10 |                   0.12 ms |         0.2 ms |            2 us |            246 us | 350 kB |
+| OKX      |                 10 |                   0.09 ms |         0.1 ms |            2 us |            133 us | 160 kB |
+| Coinbase |                 20 |                   0.94 ms |         7.4 ms |            3 us |            125 us | 7.6 MB |
+| Kraken   |                219 |                   1.98 ms |         0.1 ms |            2 us |             61 us |  50 kB |
+| Bybit    |                 40 |                   0.09 ms |       < 0.1 ms |            2 us |             20 us |  30 kB |
 
-| Operation                                                         | Iterations per sample | Median operations/s |
-| ----------------------------------------------------------------- | --------------------: | ------------------: |
-| Delete all bids best-first, then reinsert, repeating              |               100,000 |          11,266,389 |
-| Replace an existing size                                          |               100,000 |          20,630,608 |
-| Replace and read 20 fresh levels on both sides                    |                20,000 |             672,814 |
-| Replace and read 20 fresh groups per side, tick 1                 |                 4,000 |              10,231 |
-| Baseline: replace and sort all 1,000 bid keys, read the twentieth |                10,000 |             128,014 |
+The third column is the time that all messages of one second took together. Kraken was the busiest with 2 milliseconds, or 0.2 percent of one core. The [limits of the exchanges](usage-policy.md#exchanges) are reached long before the processor is busy.
 
-Every read comes after a write, so no view comes from the cache. The grouped case visits roughly ten raw levels per bucket and performs exact integer decimal arithmetic. One delete or insert counts as one operation, not a pair. The baseline deliberately sorts just one already ordered side and does not construct rows or calculate totals. It is a simple reference strategy, not a like-for-like benchmark against another library.
+A microsecond (us) is a thousandth of a millisecond.
 
-At this depth the map plus sorted key array avoids sorting all keys on every read. Replacements do not move keys. Binary search finds the place of a new or removed price quickly, but shifting the array takes longer the deeper the book is. A tree or chunked index could win on much deeper, high-churn books. Rebenchmark with the intended feed distribution before choosing a structure. These local measurements are not a performance guarantee.
+You can call `getView` as often as you like. The first call after an update builds the rows, and every other one with the same options returns the same object.
+
+A grouped view takes longer because it adds up every level in its groups, with exact decimal arithmetic. The groups in this run were 10 dollars wide. On Binance 20 of them held hundreds of levels, while the 50 levels of Bybit fill only two or three. Groups are built only when somebody asks, which a component does once per frame at most.
+
+Coinbase needs more memory than the others because it sends all of its levels, about 38,000 in this market. The other four send between 50 and 1,000 per side.
+
+Showing a book costs more than all of this, because React and the browser have to draw it. The [demo](https://avhn.github.io/depthbook/) measures that on your computer, and the [README](https://github.com/avhn/depthbook/blob/main/README.md#reading-the-book) has the result of one run.

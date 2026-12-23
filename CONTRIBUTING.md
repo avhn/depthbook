@@ -16,7 +16,7 @@ bun run verify
 - `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`.
 - `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.
 - `bun run smoke` opens a busy, a quiet and an unknown market on each exchange and takes about a minute. Run it when you change an adapter or the engine. If an exchange blocks your region, that is not a bug in the library.
-- `bun run bench` measures the book on its own. See [benchmarks](docs/benchmarks.md).
+- `bun run bench` records half a minute of real trading and measures [what a book costs](docs/benchmarks.md).
 
 ## What a change needs
 
