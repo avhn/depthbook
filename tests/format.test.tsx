@@ -125,12 +125,29 @@ test("a spread keeps its decimals when the rows need none", () => {
   expect(createLadderFormat(view).formatPrice(spread)).toBe("0.01");
   expect(createLadderFormat(view, { price: 0 }).formatPrice(spread)).toBe("0");
 });
+test("a size and a total of the same amount are rounded the same way", () => {
+  const view = { bids: [], asks: [], mid: null, spread: null, maxTotal: 0, imbalance: 0 };
+  const { formatSize } = createLadderFormat(view, { size: 2 });
+  // As a binary number, 1.005 is a little less than that.
+  for (const [size, total, text] of [
+    ["1.005", 1.005, "1.01"],
+    ["0.0000001", 1e-7, "0.00"],
+    ["1000000000000000000000", 1e21, "1000000000000000000000.00"],
+  ] as const) {
+    expect([formatSize(size), formatSize(total)]).toEqual([text, text]);
+  }
+  expect(formatSize(Infinity)).toBe("Infinity");
+});
+
 test("explicit decimal rounding handles carry and exact large wire values", () => {
   const view = setup().book.getView();
   const fmt = createLadderFormat(view, { price: 2, size: 0 });
   expect(fmt.formatPrice("9007199254740993.105")).toBe("9007199254740993.11");
   expect(fmt.formatPrice("9.999")).toBe("10.00");
   expect(fmt.formatSize("0.5")).toBe("1");
+  // When a bid is above an ask, the spread is negative.
+  const spreads = ["-0.015", "-1.235", "-0.054", "-12.3"].map(fmt.formatPrice);
+  expect(spreads).toEqual(["-0.02", "-1.24", "-0.05", "-12.30"]);
   for (const size of [1.1, -1, 101, NaN])
     expect(() => createLadderFormat(view, { size })).toThrow(RangeError);
 });

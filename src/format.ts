@@ -38,13 +38,19 @@ function places(view: OrderBookView, field: "price" | "size", digits: number | u
   return maxPlaces;
 }
 
-function fixed(value: string | number, digits: number) {
-  if (typeof value === "number") return value.toFixed(digits);
+/** A number with so many decimals, whatever its size. @internal */
+export function fixed(value: string | number, digits: number): string {
+  // Not toFixed, which would round 1.005 down. As a binary number it is a little less.
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? fixed(plain(value), digits) : String(value);
+  }
+  // Only a spread can be negative.
+  if (value.startsWith("-")) return `-${fixed(value.slice(1), digits)}`;
   const [whole, fraction = ""] = value.split(".");
   if (fraction.length <= digits) {
     return digits ? `${whole}.${fraction.padEnd(digits, "0")}` : whole!;
   }
-  // Round positive wire decimals directly, without losing sub-tick precision via Number.
+  // A number could not hold all digits of some exchanges.
   const units = BigInt(whole + fraction.slice(0, digits));
   const rounded = fraction[digits]! >= "5" ? units + 1n : units;
   const text = rounded.toString().padStart(digits + 1, "0");
@@ -52,12 +58,15 @@ function fixed(value: string | number, digits: number) {
 }
 
 /** A number in plain digits. JavaScript would print a small one as 1e-7. @internal */
-export function plain(value: number) {
-  const text = String(value);
-  // This takes hundreds of times as long, so only for those that need it.
-  return text.includes("e")
-    ? value.toLocaleString("en", { maximumFractionDigits: 20, useGrouping: false })
-    : text;
+export function plain(value: number): string {
+  if (value < 0) return `-${plain(-value)}`;
+  const [digits = "", exponent] = String(value).split("e");
+  if (!exponent) return digits;
+  const [whole = "", fraction = ""] = digits.split(".");
+  const power = Number(exponent);
+  return power < 0
+    ? `0.${whole.padStart(-power, "0")}${fraction}`
+    : whole + fraction.padEnd(power, "0");
 }
 
 /** Print every row with the same number of decimals, so that the columns line up. Name the
