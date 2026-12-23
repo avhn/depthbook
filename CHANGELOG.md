@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0
+
+A ladder with prices that people can select. It can also stack the asks above the bids, show your words instead of the English ones, and follow the dark mode of your page.
+
+### New
+
+- **`onSelectLevel`** makes the rows of `OrderBookLadder` selectable with a mouse, a finger or the keyboard. The market can move between press and release, and a click handler could then get another price or none. You get the level that was under the pointer when the press began. Nothing is selected if somebody scrolls or moves away, or if the book loses its prices in between. Each side is then a `listbox` with an `option` per row, and no longer a table.
+- **`layout="stacked"`** puts the asks above the bids, with the best prices next to each other. The spread stands between them, or whatever you pass as `children`. Side by side stays the default.
+- `labels` replaces the English words. `className` and `style` go to the outer element, and `style` accepts variables such as `--db-bid`.
+- A [recipe](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#select-a-price) that fills in a form with the selected price.
+
+### Changed
+
+- The colors of the ladder and the badge follow the `color-scheme` of the page. If yours declares `dark` or `light dark`, both now have lighter colors in the dark. Variables such as `--db-bid` still win. The chart does not follow yet and needs these variables on a dark page, as before.
+- The default colors need `color-mix()`: Chrome and Edge 111, Firefox 113 or Safari 16.2. For older browsers, set the variables.
+- Bids and asks stand below each other when the ladder is narrower than 33.5 rem, usually 536 pixels. Before, it was the window that had to be narrower than 720. To keep them side by side in less room, set `grid-template-columns: 1fr 1fr` on `.db-ladder`.
+- The part that scrolls is now named "Bids" or "Asks" for screen readers, without "levels" behind it. In your tests, `getByLabelText("Bids")` therefore finds two elements. Use `getByRole("table", { name: "Bids" })`, or the role `rowgroup` for the part that scrolls.
+- A narrow ladder no longer cuts off its prices. Every row of a cheap coin could read `0.000012…`. Sizes and totals now give way first.
+- The headings stand above their columns on systems where a scrollbar takes up room, such as Windows.
+- `OrderBookLadder` calls `formatPrice` and `formatSize` only for the rows on screen and a few around them. Stacked, it also formats the two best prices, and the spread if it shows it.
+- `createLadderFormat(view)` no longer rounds a price that has more decimals than the rows, such as a midpoint of 100.5 between whole prices. To round, name the places: `createLadderFormat(view, { price: 0 })`.
+- Without `formatSize`, a total shows all of its digits. It used to be cut to eight.
+- `feedDepth` of an adapter is gone, as announced in 0.4.0. Return `depth` from `connect` instead. TypeScript points to an adapter that still has it.
+- `depthbook/react` with everything in it grew from 8.9 to 10.1 kB (minified, gzip).
+
 ## 0.5.0
 
 Order books for scripts, servers and the terminal. Reading a price used to take a listener, a check for `live`, a timeout and a `close`. `readOrderBook` does all of that. Programs written for 0.4.0 still run. TypeScript may ask for one more error code, see Changed.
