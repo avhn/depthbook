@@ -20,6 +20,16 @@ test(
   patience,
 );
 
+test(
+  "every example for coding agents compiles",
+  async () => {
+    const blocks = [...(await read("llms.txt")).matchAll(/^```tsx?\n([^]*?)^```$/gm)];
+    expect(blocks.length).toBeGreaterThan(4);
+    expect(await compile(blocks.map(([, code]) => code!))).toContain("No type errors");
+  },
+  patience,
+);
+
 test("every recipe is a file that CI compiles", async () => {
   const recipes = await read("docs/recipes.md");
   const blocks = recipes.match(/^```tsx?$/gm) ?? [];

@@ -26,7 +26,7 @@ Try both in the [demo](https://avhn.github.io/depthbook/). It starts with a simu
 npm install depthbook
 ```
 
-ESM only, with types. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
+ES modules with types. `require` works too, from Node.js 22.12 on, and in TypeScript with `"module": "nodenext"`. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
 
 ## Quick start
 
@@ -96,7 +96,7 @@ export function Market() {
 | To answer requests on a server     | One `createOrderBook` that stays open, as in [this recipe](docs/recipes.md#answer-requests-on-a-server) |
 | A component in React               | `useOrderBook`                                                                                          |
 | Anything else                      | `createOrderBook`, which all of these are built on                                                      |
-| Prices in a test                   | `createMockFeed`, which [needs no network](#testing-without-a-network)                                  |
+| Prices in a test                   | `createTestMarket`, which [needs no network](#testing-without-a-network)                                |
 
 ## Exchanges
 
@@ -211,18 +211,30 @@ The colors follow the `color-scheme` of your page. [CSS variables](docs/api.md#d
 
 ## Testing without a network
 
-`createMockFeed()` from `depthbook/testing` simulates a market. Pass its `options` where you would name an exchange, for example to `useOrderBookConnection`, and call `injectGap()` to lose an update. `createReplay()` plays back recorded messages, one at a time. Both run the real engine, so your tests see the same states and errors as production. See [testing](docs/recipes.md#test-without-a-network).
+`createTestMarket` from `depthbook/testing` creates a market that does what your test says:
+
+```tsx
+const market = createTestMarket({ bids: [["99", "2"]], asks: [["101", "1"]] });
+render(<BestAsk market={market.options} />);
+act(() => market.set({ asks: [["100", "5"]] }));
+act(() => market.fail("gap")); // the price has to disappear
+act(() => market.recover());
+```
+
+There is nothing to wait for: when a call returns, every book on the market has changed. [This recipe](docs/recipes.md#test-without-a-network) has the component and complete tests.
+
+`createMockFeed()` simulates a market that moves by itself, for a demo or while you work on the design. `createReplay()` plays back recorded messages, to test [an adapter of your own](docs/recipes.md#connect-your-own-exchange).
 
 ## Size
 
 Minified and gzipped, without React:
 
-| Import                                |          Size |
-| ------------------------------------- | ------------: |
-| `depthbook`                           |        6.8 kB |
-| One exchange                          | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core |       11.5 kB |
-| `depthbook/testing`                   |        1.1 kB |
+| Import                                  |          Size |
+| --------------------------------------- | ------------: |
+| `depthbook`                             |        6.8 kB |
+| One exchange                            | 0.9 to 1.5 kB |
+| `depthbook/react`, including the core   |       11.5 kB |
+| `depthbook/testing`, including the core |        7.3 kB |
 
 With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.
 

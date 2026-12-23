@@ -37,6 +37,7 @@
   "files": [
     "dist",
     "docs",
+    "CHANGELOG.md",
     "llms.txt"
   ],
   "bin": "./dist/cli.js",
@@ -44,35 +45,35 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "default": "./dist/index.js"
     },
     "./binance": {
       "types": "./dist/binance.d.ts",
-      "import": "./dist/binance.js"
+      "default": "./dist/binance.js"
     },
     "./okx": {
       "types": "./dist/okx.d.ts",
-      "import": "./dist/okx.js"
+      "default": "./dist/okx.js"
     },
     "./coinbase": {
       "types": "./dist/coinbase.d.ts",
-      "import": "./dist/coinbase.js"
+      "default": "./dist/coinbase.js"
     },
     "./kraken": {
       "types": "./dist/kraken.d.ts",
-      "import": "./dist/kraken.js"
+      "default": "./dist/kraken.js"
     },
     "./bybit": {
       "types": "./dist/bybit.d.ts",
-      "import": "./dist/bybit.js"
+      "default": "./dist/bybit.js"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
-      "import": "./dist/testing.js"
+      "default": "./dist/testing.js"
     },
     "./react": {
       "types": "./dist/react.d.ts",
-      "import": "./dist/react.js"
+      "default": "./dist/react.js"
     },
     "./react/styles.css": {
       "types": "./dist/styles.css.d.ts",

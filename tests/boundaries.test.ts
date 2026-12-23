@@ -5,7 +5,7 @@ import { createReplay } from "depthbook/testing";
 import { adapter, clock, frame, setup } from "./helper.js";
 
 test("unbridged REST prices stay private even to synchronous replay observers", async () => {
-  const replay = createReplay({ lastUpdateId: 11, bids: [["10", "1"]], asks: [] });
+  const replay = createReplay({ snapshot: { lastUpdateId: 11, bids: [["10", "1"]], asks: [] } });
   const book = createOrderBook({
     adapter: binance,
     symbol: "BTCUSDT",

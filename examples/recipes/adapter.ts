@@ -1,29 +1,35 @@
-import { BookError, defineAdapter, type Frame } from "depthbook";
+import { BookError, defineAdapter, type Frame, type Level } from "depthbook";
 
-// The messages of this feed: snapshot|1|10.02|2, update|2|10.03|3, heartbeat, error|reason
-export const quotes = defineAdapter({
-  name: "Example",
-  connect(symbol: "ABC-USD", options?: { region: "eu" | "us" }) {
-    return {
-      url: `wss://${options?.region ?? "eu"}.example.invalid/${symbol}`,
-      parse(text): Frame[] {
-        const [type, id = "", price = "", size = ""] = text.split("|");
-        if (type === "heartbeat") return [];
-        if (type === "error") throw new BookError("rejected", id);
-        if ((type !== "snapshot" && type !== "update") || !/^\d+$/.test(id)) {
-          throw new Error("Unexpected message");
-        }
-        return [
-          {
-            kind: type === "snapshot" ? "snapshot" : "delta",
-            seq: Number(id),
-            ts: Date.now(),
-            bids: [[price, size]],
-            asks: [],
-          },
-        ];
-      },
-    };
-  },
-  sequence: (previous, delta) => (delta.seq === previous + 1 ? "apply" : "gap"),
+// {"id":8,"after":7,"time":1766500000123,"bids":[["10.02","0"],["10.01","5"]],"asks":[]}
+interface Update {
+  readonly full?: boolean;
+  readonly id: number;
+  readonly after?: number;
+  readonly time: number;
+  readonly bids: readonly Level[];
+  readonly asks: readonly Level[];
+}
+// A heartbeat, or the answer to a ping or a subscription.
+interface Reply {
+  readonly error?: string;
+  readonly bids?: undefined;
+}
+
+export const acme = defineAdapter({
+  name: "Acme",
+  connect: (symbol: `${string}-${string}`, options?: { region: "eu" | "us" }) => ({
+    url: `wss://${options?.region ?? "eu"}.acme.example/book`,
+    subscribe: [JSON.stringify({ subscribe: symbol })],
+    ping: "ping",
+    parse(text): Frame[] {
+      const message = JSON.parse(text) as Update | Reply;
+      if (!message.bids) {
+        if (message.error) throw new BookError("rejected", message.error);
+        return [];
+      }
+      const { full, id: seq, after: prevSeq, time: ts, bids, asks } = message;
+      return [{ kind: full ? "snapshot" : "delta", seq, prevSeq, ts, bids, asks }];
+    },
+  }),
+  sequence: (previous, delta) => (delta.prevSeq === previous ? "apply" : "gap"),
 });

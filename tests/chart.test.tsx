@@ -374,7 +374,7 @@ test("small prices keep their digits", () => {
 
 test("a page goes on with what the server has rendered", async () => {
   const time = clock();
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   const book = createOrderBook({ ...feed.options, scheduler: time.scheduler });
   book.start();
   await Promise.resolve();
@@ -394,7 +394,7 @@ test("a page goes on with what the server has rendered", async () => {
 
 test("the recipe offers the first steps for as long as the market stays the same", async () => {
   const time = clock();
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   const book = createOrderBook({ ...feed.options, scheduler: time.scheduler });
   const chosen: (string | undefined)[] = [];
   const screen = render(

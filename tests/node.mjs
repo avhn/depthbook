@@ -6,10 +6,16 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { defineAdapter, readOrderBook, streamOrderBook } from "depthbook";
+import {
+  createOrderBook as original,
+  defineAdapter,
+  readOrderBook,
+  streamOrderBook,
+} from "depthbook";
 import { createMockFeed } from "depthbook/testing";
 
 const run = promisify(execFile);
@@ -103,4 +109,9 @@ test("the command line runs", async () => {
     code: 2,
     stderr: /^Unknown exchange "nowhere"/,
   });
+});
+
+test("CommonJS gets the same library", () => {
+  const { createOrderBook } = createRequire(import.meta.url)("depthbook");
+  assert.equal(createOrderBook, original);
 });

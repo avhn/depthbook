@@ -5,7 +5,7 @@ import { createMockFeed, createReplay } from "depthbook/testing";
 import { adapter, clock, frame, setup } from "./helper.js";
 
 function bridge(id: number) {
-  const replay = createReplay({ lastUpdateId: id, bids: [["20", "1"]], asks: [] });
+  const replay = createReplay({ snapshot: { lastUpdateId: id, bids: [["20", "1"]], asks: [] } });
   const time = clock();
   const book = createOrderBook({
     adapter: binance,
@@ -313,7 +313,7 @@ test("factory failures respect close from error listener and status callbacks", 
   expect(requests).toBe(0);
 });
 test("offline mock enters live and exercises the actual gap path", async () => {
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   feed.setRate(100);
   feed.setVolatility(3);
   const book = createOrderBook(feed.options);

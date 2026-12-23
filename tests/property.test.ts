@@ -24,9 +24,7 @@ test("random streams converge to independent map + sort or surface a resync, inc
       fc.constantFrom("none", "gap", "duplicate", "reorder", "stale", "covered"),
       async (stream, seed, fault) => {
         const replay = createReplay({
-          lastUpdateId: fault === "stale" ? 8 : 10,
-          bids: [],
-          asks: [],
+          snapshot: { lastUpdateId: fault === "stale" ? 8 : 10, bids: [], asks: [] },
         });
         const book = createOrderBook({
           adapter: binance,

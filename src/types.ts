@@ -343,9 +343,18 @@ export interface Frame {
  */
 export type Level = readonly [price: string, size: string];
 /** Decide about the next delta: apply it, drop it because the book already contains it, or
- * report a gap to start over. `first` is true until one delta has been applied.
+ * report a gap to start over. `previous` is the `seq` of the last frame.
+ *
+ * A snapshot over HTTP overlaps with the updates that arrive in the meantime. Drop those that it
+ * contains. The one after them may begin inside the snapshot, and `first` is true until it has
+ * been applied. From then on, every update has to follow the last one exactly.
  * @example
- * const sequence: Sequence = (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap");
+ * // For a snapshot over HTTP and updates that each cover a range of numbers.
+ * const sequence: Sequence = (previous, { firstSeq, seq }, first) => {
+ *   if (first && seq <= previous) return "drop";
+ *   const next = previous + 1;
+ *   return firstSeq === next || (first && firstSeq! < next) ? "apply" : "gap";
+ * };
  */
 export type Sequence = (previous: number, delta: Frame, first: boolean) => "apply" | "drop" | "gap";
 /** Replaces the network, one half or both. By default the native WebSocket and fetch are used.

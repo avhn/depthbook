@@ -10,7 +10,7 @@ const budgets = {
   coinbase: 1600,
   kraken: 1900,
   bybit: 1600,
-  testing: 2200,
+  testing: 7400,
   react: 11600,
 };
 type Entry = keyof typeof budgets;
@@ -54,7 +54,7 @@ const claims: [RegExp, ...number[]][] = [
     Math.max(...exchanges),
   ],
   [/^\| `depthbook\/react`, including the core +\| +([\d.]+) kB/m, sizes.react],
-  [/^\| `depthbook\/testing` +\| +([\d.]+) kB/m, sizes.testing],
+  [/^\| `depthbook\/testing`, including the core +\| +([\d.]+) kB/m, sizes.testing],
 ];
 for (const [pattern, ...expected] of claims) {
   const stated = pattern.exec(readme)?.slice(1).map(Number) ?? [];

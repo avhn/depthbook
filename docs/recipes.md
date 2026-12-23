@@ -4,47 +4,112 @@ Every block below is a file from the repository, and CI compiles all of them. Th
 
 ## Connect your own exchange
 
-A feed needs an address, a function that reads its messages and a rule for what may follow what. The engine does the rest: it checks prices and sizes, sorts them, retries and resynchronizes.
+An adapter needs an address, a function that reads the messages and a rule for what may follow what. The book does the rest: it checks prices and sizes, sorts them, retries and resynchronizes.
 
-Keep everything that belongs to one connection inside `connect`, which runs again for each new one. Return an empty array for messages without prices, such as heartbeats, because they prove that the exchange still answers. Throw a `BookError` with the code `rejected` when another attempt cannot help, and any other error when a message makes no sense.
-
-This exchange is made up and sends bids only. Its host does not exist, so play messages into it with `createReplay`, as in [the test below](#test-without-a-network).
+This exchange is made up, but works like many real ones. It wants a subscription, and every update names the one before:
 
 [examples/recipes/adapter.ts](https://github.com/avhn/depthbook/blob/main/examples/recipes/adapter.ts)
 
 ```ts
-import { BookError, defineAdapter, type Frame } from "depthbook";
+import { BookError, defineAdapter, type Frame, type Level } from "depthbook";
 
-// The messages of this feed: snapshot|1|10.02|2, update|2|10.03|3, heartbeat, error|reason
-export const quotes = defineAdapter({
-  name: "Example",
-  connect(symbol: "ABC-USD", options?: { region: "eu" | "us" }) {
-    return {
-      url: `wss://${options?.region ?? "eu"}.example.invalid/${symbol}`,
-      parse(text): Frame[] {
-        const [type, id = "", price = "", size = ""] = text.split("|");
-        if (type === "heartbeat") return [];
-        if (type === "error") throw new BookError("rejected", id);
-        if ((type !== "snapshot" && type !== "update") || !/^\d+$/.test(id)) {
-          throw new Error("Unexpected message");
-        }
-        return [
-          {
-            kind: type === "snapshot" ? "snapshot" : "delta",
-            seq: Number(id),
-            ts: Date.now(),
-            bids: [[price, size]],
-            asks: [],
-          },
-        ];
-      },
-    };
-  },
-  sequence: (previous, delta) => (delta.seq === previous + 1 ? "apply" : "gap"),
+// {"id":8,"after":7,"time":1766500000123,"bids":[["10.02","0"],["10.01","5"]],"asks":[]}
+interface Update {
+  readonly full?: boolean;
+  readonly id: number;
+  readonly after?: number;
+  readonly time: number;
+  readonly bids: readonly Level[];
+  readonly asks: readonly Level[];
+}
+// A heartbeat, or the answer to a ping or a subscription.
+interface Reply {
+  readonly error?: string;
+  readonly bids?: undefined;
+}
+
+export const acme = defineAdapter({
+  name: "Acme",
+  connect: (symbol: `${string}-${string}`, options?: { region: "eu" | "us" }) => ({
+    url: `wss://${options?.region ?? "eu"}.acme.example/book`,
+    subscribe: [JSON.stringify({ subscribe: symbol })],
+    ping: "ping",
+    parse(text): Frame[] {
+      const message = JSON.parse(text) as Update | Reply;
+      if (!message.bids) {
+        if (message.error) throw new BookError("rejected", message.error);
+        return [];
+      }
+      const { full, id: seq, after: prevSeq, time: ts, bids, asks } = message;
+      return [{ kind: full ? "snapshot" : "delta", seq, prevSeq, ts, bids, asks }];
+    },
+  }),
+  sequence: (previous, delta) => (delta.prevSeq === previous ? "apply" : "gap"),
 });
 ```
 
-If the exchange numbers its messages differently, see how the built-in adapters do it in [architecture](architecture.md#rules-per-exchange).
+- Keep everything that belongs to one connection inside `connect`, which runs again for each new one.
+- Return an empty array for messages without prices. They still count, because they prove that the exchange answers.
+- Throw a `BookError` with the code `rejected` if another attempt cannot help, and any other error if a message makes no sense. The book puts the name of the exchange and the symbol in front of your text.
+
+Leave out what your exchange does not need, and add what it does:
+
+| If the exchange                              | Then                                                                                                                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| counts its updates one by one                | leave out `prevSeq`, and let `sequence` compare `delta.seq === previous + 1`                                                                                                          |
+| sends one update for a range of numbers      | give the frame the first one as `firstSeq` and the last one as `seq`, and let `sequence` compare `delta.firstSeq === previous + 1`                                                    |
+| has the first snapshot at an HTTP address    | add `snapshot` next to `url`, with that address and a function that reads the answer, and write `sequence` [like this](api.md#sequence), because the answer overlaps with the updates |
+| sends a checksum                             | give it to the frame as `checksum`, and add a function `checksum` next to `sequence`                                                                                                  |
+| keeps only the best levels up to date        | add `depth` next to `url`, with their number                                                                                                                                          |
+| closes every connection after a certain time | add `lifetimeMs` next to `url`, so that the book changes over before that                                                                                                             |
+
+[`Feed`](api.md#feed), [`Frame`](api.md#frame) and [`Adapter`](api.md#adapter) describe all of this. For the rules of the built-in exchanges, see the [architecture](architecture.md#rules-per-exchange).
+
+To test an adapter, record some messages and play them back with `createReplay`. If it asks for a snapshot over HTTP, pass the answer: `createReplay({ snapshot })`.
+
+[tests/acme.test.ts](https://github.com/avhn/depthbook/blob/main/tests/acme.test.ts)
+
+```ts
+import { expect, test } from "bun:test";
+import { createOrderBook } from "depthbook";
+import { createReplay } from "depthbook/testing";
+import { acme } from "../examples/recipes/adapter.js";
+
+function open() {
+  const replay = createReplay();
+  const book = createOrderBook({
+    adapter: acme,
+    symbol: "ABC-USD",
+    transport: replay.transport,
+  });
+  book.on("error", () => {});
+  book.start();
+  replay.open();
+  return { book, replay };
+}
+
+test("adds an update to the snapshot and notices when one is missing", () => {
+  const { book, replay } = open();
+  replay.send({ full: true, id: 7, time: 1, bids: [["10.02", "2"]], asks: [["10.05", "1"]] });
+  replay.send({ heartbeat: true });
+  replay.send({ id: 8, after: 7, time: 2, bids: [["10.03", "3"]], asks: [["10.05", "0"]] });
+  expect(book.getView().bids.map(({ price }) => price)).toEqual(["10.03", "10.02"]);
+  expect(book.getView().asks).toEqual([]);
+  replay.send({ id: 10, after: 9, time: 3, bids: [["10.04", "1"]], asks: [] });
+  expect(book.getView().bids).toEqual([]);
+  expect(book.getSnapshot().status).toMatchObject({ state: "resyncing", error: { code: "gap" } });
+  book.close();
+});
+
+test("does not repeat a request that was refused", () => {
+  const { book, replay } = open();
+  replay.send({ error: "Unknown symbol" });
+  expect(book.getSnapshot().status).toMatchObject({
+    state: "error",
+    error: { code: "rejected", message: "Acme ABC-USD: Unknown symbol" },
+  });
+});
+```
 
 ## Switch between exchanges
 
@@ -322,82 +387,85 @@ export default function MarketClient({ symbol }: { symbol: CoinbaseSymbol }) {
 
 ## Test without a network
 
-`createMockFeed` is enough to see that a component shows a book. `createReplay` lets the test decide which message arrives when. With a clock of your own, timeouts and retries take no time at all: [the one used here](https://github.com/avhn/depthbook/blob/main/tests/helper.ts) is short enough to copy.
+`createTestMarket` creates a market with the prices you choose. It needs neither a network nor timers: prices are there as soon as a component is rendered, and `fail` shows what your app does when something goes wrong.
+
+To be tested this way, a component has to take the market or the book as a prop. This one takes the market and opens the book itself:
+
+[examples/recipes/price.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/price.tsx)
+
+```tsx
+import type { OrderBookOptions } from "depthbook";
+import { useOrderBook, useOrderBookConnection } from "depthbook/react";
+import { Health } from "./recovery.js";
+
+export function BestAsk({ market }: { market: OrderBookOptions }) {
+  const book = useOrderBookConnection(market);
+  const price = useOrderBook(book, { levels: 1 }, (view) => view.asks[0]?.price);
+  return (
+    <>
+      <output>{price ?? "No price"}</output>
+      <Health book={book} />
+    </>
+  );
+}
+```
+
+Pass `market.options` to such a component, and `market.book` to one that expects a book, like `Health` from [the recipe above](#tell-people-what-is-wrong). In your app, the prop is `{ adapter: okx, symbol: "BTC-USDT" }`.
 
 [tests/recipes.test.tsx](https://github.com/avhn/depthbook/blob/main/tests/recipes.test.tsx)
 
 ```tsx
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, render } from "@testing-library/react";
-import { createOrderBook } from "depthbook";
-import { createMockFeed, createReplay } from "depthbook/testing";
-import { quotes } from "../examples/recipes/adapter.js";
-import { GroupedBid } from "../examples/recipes/selection.js";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { createTestMarket } from "depthbook/testing";
+import { BestAsk } from "../examples/recipes/price.js";
 import { Health } from "../examples/recipes/recovery.js";
-import { clock } from "./helper.js";
 
 afterEach(cleanup);
+const prices = { bids: [["99", "2"]], asks: [["101", "1"]] } as const;
 
-test("shows a simulated market", async () => {
-  const time = clock();
-  const feed = createMockFeed(() => 0.5);
-  const book = createOrderBook({ ...feed.options, scheduler: time.scheduler });
-  const screen = render(<GroupedBid book={book} />);
-  await act(async () => {
-    book.start();
-    await Promise.resolve();
-    time.advance(16);
-  });
-  expect(screen.queryByText("No bids")).toBeNull();
-  book.close();
+test("follows the best ask", () => {
+  const market = createTestMarket(prices);
+  render(<BestAsk market={market.options} />);
+  expect(screen.getByText("101")).toBeDefined();
+  act(() => market.set({ asks: [["100", "5"]] }));
+  expect(screen.getByText("100")).toBeDefined();
 });
 
-function open() {
-  const time = clock();
-  const replay = createReplay();
-  const book = createOrderBook({
-    adapter: quotes,
-    symbol: "ABC-USD",
-    transport: replay.transport,
-    scheduler: time.scheduler,
-    staleMs: 100,
-  });
-  const screen = render(
-    <>
-      <GroupedBid book={book} />
-      <Health book={book} />
-    </>,
-  );
-  // The component shows errors. Without a listener, a refusal is also logged.
-  book.on("error", () => {});
-  book.start();
-  replay.open();
-  return { time, replay, screen };
-}
-
-test("hides the price of a silent feed and says when it tries again", () => {
-  const { time, replay, screen } = open();
-  act(() => {
-    replay.send("snapshot|1|10.02|2");
-    replay.send("update|2|10.03|3");
-    time.advance(16);
-  });
-  expect(screen.getByText("5")).toBeDefined();
-  act(() => time.advance(100));
-  expect(screen.getByText("No bids")).toBeDefined();
+test("shows no price while an update is missing", () => {
+  const market = createTestMarket(prices);
+  render(<BestAsk market={market.options} />);
+  act(() => market.fail("gap"));
+  expect(screen.getByText("No price")).toBeDefined();
   expect(screen.getByText("Connection lost. Next attempt in 1 s.")).toBeDefined();
+  act(() => market.recover());
+  expect(screen.getByText("101")).toBeDefined();
 });
 
-test("explains why a market does not open, and tries again when asked to", () => {
-  const { replay, screen } = open();
-  act(() => replay.send("error|Unknown symbol"));
-  expect(screen.getByText("Example ABC-USD: Unknown symbol")).toBeDefined();
+test("explains a refusal, and tries again when asked to", () => {
+  const market = createTestMarket(prices);
+  // A refusal that nobody listens to is logged.
+  market.book.on("error", () => {});
+  render(<Health book={market.book} />);
+  act(() => market.fail("rejected", "Unknown symbol"));
+  expect(screen.getByText("Test TEST: Unknown symbol")).toBeDefined();
+  market.recover();
   act(() => screen.getByRole("button").click());
-  expect(screen.getByText("Waiting for prices.")).toBeDefined();
+  expect(screen.getByText("Live")).toBeDefined();
 });
 ```
 
-To test one of the built-in adapters, record its messages and send them in order. Keep the original text for Kraken, whose checksum counts the zeros in it. Binance also needs its REST snapshot: `createReplay(snapshot)`.
+`fail` takes the codes of a [`BookError`](api.md#errorcode), except `listener` and `timeout`, which no exchange can cause. `fail("stale")` is what follows when an exchange has been silent for `staleMs`.
+
+This file is for `bun test`. In Vitest, import from `vitest` in the first line, and in Jest leave that line out. Like all tests of components, these need a DOM, for example from happy-dom or jsdom.
+
+Jest also has to be told how to read ES modules. Start it with `NODE_OPTIONS=--experimental-vm-modules`, on Node.js 24.9 or newer if your tests are CommonJS. Or let Babel translate the package. Your presets then have to be in `babel.config.js` or in the Jest configuration, because a `.babelrc` does not apply to packages:
+
+```js
+transformIgnorePatterns: ["/node_modules/(?!depthbook/)"],
+```
+
+`createMockFeed` from the same module moves by itself. That is good for a demo or while you work on the design, but its prices are random.
 
 ## Answer requests on a server
 

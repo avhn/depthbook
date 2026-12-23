@@ -13,7 +13,7 @@ An order book arrives as one snapshot followed by changes. depthbook checks ever
 | Prices as they change: a worker, a logger, an alert       | `for await (const turn of streamOrderBook(market, { levels }))` |
 | Prices for every request to a server                      | One `createOrderBook` for the whole process                   |
 | React                                                     | The hooks from `depthbook/react`                              |
-| Tests, and whenever live prices are not needed            | Any of these with `createMockFeed().options` as the market    |
+| Tests                                                     | Any of these with `createTestMarket(prices).options`          |
 
 `market` is an adapter and a symbol: `{ adapter: okx, symbol: "BTC-USDT" }`. In a variable of its own, it needs `as const` or the type `OrderBookOptions`.
 
@@ -43,16 +43,25 @@ Both also take a `signal`. When it is aborted, they throw its reason, like `fetc
 
 A Node.js script ends only when the exchange has confirmed the end of the connection. Binance takes up to ten seconds for that, the others less than one. `process.exit()` does not wait.
 
-The simulated market needs no network and can lose an update on purpose:
+## Test
 
 ```ts
-import { streamOrderBook } from "depthbook";
-import { createMockFeed } from "depthbook/testing";
+import { readOrderBook } from "depthbook";
+import { createTestMarket } from "depthbook/testing";
 
-const feed = createMockFeed();
-setTimeout(feed.injectGap, 2000); // two seconds later, one turn has an error, then prices again
-for await (const { error, mid } of streamOrderBook(feed.options)) console.log(error?.code ?? mid);
+const market = createTestMarket({ bids: [["99", "2"]], asks: [["101", "1"]] });
+const { mid } = await readOrderBook(market.options); // 100
+market.set({ asks: [["100", "5"]] }); // these are all asks now, and the bids stay
+market.fail("gap"); // no prices until market.recover()
+console.log(mid, market.book.getSnapshot().status.state); // 100 "resyncing"
 ```
+
+- `market.options` goes wherever a market does. `market.book` is an open book, for a component that takes one. So give your component a prop for the market or the book.
+- When a call returns, every book on the market has changed. There is nothing to wait for, but React needs `act(() => market.set(...))`.
+- `fail` takes the code of a `BookError`, except `listener` and `timeout`, and an optional message. After `"rejected"`, books stop, and need `start()` after `recover()`. A book without an `error` listener logs a refusal to the console. `fail("stale")` is what follows a silence of `staleMs`.
+- Vitest and `bun test` import the package as it is. Jest needs `NODE_OPTIONS=--experimental-vm-modules`, or `transformIgnorePatterns: ["/node_modules/(?!depthbook/)"]` with the presets in `babel.config.js` and not in `.babelrc`. Tests of components need a DOM, as always.
+- `createMockFeed().options` moves by itself and loses an update with `injectGap()`. Use it for a demo, not for a test.
+- `createReplay()` plays messages into an adapter that you have written: `{ adapter, symbol, transport: replay.transport }`, then `replay.open()` and `replay.send(message)`.
 
 ## Connect to an exchange
 
@@ -160,6 +169,54 @@ function Ladder({ book }: { book: OrderBook }) {
 - `labels={{ bids: "Geld", asks: "Brief", ... }}` replaces words, `className` and `style` go to the outer element, and `style` also takes variables such as `"--db-bid"`. There is no theme prop: the colors follow the `color-scheme` of the page.
 - For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
 
+- `depthbook/react/styles.css` puts the ladder into columns and adds colors and bars. Import it once in the app. Without it the ladder is plain text.
+
+## An exchange of your own
+
+```ts
+import { BookError, defineAdapter, type Frame, type Level } from "depthbook";
+
+// {"id":8,"after":7,"time":1766500000123,"bids":[["10.02","0"],["10.01","5"]],"asks":[]}
+interface Update {
+  readonly full?: boolean;
+  readonly id: number;
+  readonly after?: number;
+  readonly time: number;
+  readonly bids: readonly Level[];
+  readonly asks: readonly Level[];
+}
+// A heartbeat, or the answer to a ping or a subscription.
+interface Reply {
+  readonly error?: string;
+  readonly bids?: undefined;
+}
+
+export const acme = defineAdapter({
+  name: "Acme",
+  connect: (symbol: `${string}-${string}`, options?: { region: "eu" | "us" }) => ({
+    url: `wss://${options?.region ?? "eu"}.acme.example/book`,
+    subscribe: [JSON.stringify({ subscribe: symbol })],
+    ping: "ping",
+    parse(text): Frame[] {
+      const message = JSON.parse(text) as Update | Reply;
+      if (!message.bids) {
+        if (message.error) throw new BookError("rejected", message.error);
+        return [];
+      }
+      const { full, id: seq, after: prevSeq, time: ts, bids, asks } = message;
+      return [{ kind: full ? "snapshot" : "delta", seq, prevSeq, ts, bids, asks }];
+    },
+  }),
+  sequence: (previous, delta) => (delta.prevSeq === previous ? "apply" : "gap"),
+});
+```
+
+- Levels are `[price, size]` as text, with the new size and not the difference. `"0"` removes the price.
+- `ping` is sent every 15 seconds while the book is live. Leave it out if the exchange does not need it.
+- If updates are counted one by one, leave out `prevSeq` and compare `delta.seq === previous + 1`.
+- A first snapshot from an HTTP address overlaps with the updates. The third argument of `sequence` is true until one of them has been applied. As long as it is, return `"drop"` if `delta.seq <= previous`, and accept an update that begins inside the snapshot.
+- Keep the state of a connection inside `connect`. The first of the recipes covers snapshots over HTTP, ranges, checksums and a limited depth, and has a test.
+
 ## Common mistakes
 
 - Reading prices without checking for `live`, or keeping the last ones on screen while the book reconnects.
@@ -169,18 +226,18 @@ function Ladder({ book }: { book: OrderBook }) {
 - Adding reconnect, sequence or checksum logic around the book. The book does all three. Listen to `error` and `resync` to tell the user.
 - Giving two hooks the same options. That opens two connections. Call `useOrderBookConnection` once and pass the book.
 - Calling `createOrderBook` inside a component. Use `useOrderBookConnection`.
-- Calling `createMockFeed` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
+- Calling `createMockFeed`, `createTestMarket` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
 - Using a formatted price as a React key. Use `row.key` or `row.price`.
 - Putting a click handler around or into the ladder to find out the price. Rows move and get replaced between press and release. Use `onSelectLevel`.
 - Creating an `Intl.NumberFormat` in every call of `formatPrice` or `formatSize`. Create it once, outside of the component.
 - Showing another live book in the same ladder without a new `key`. A selection or a scroll position would carry over.
 - Importing from `depthbook/dist`. Only the paths in this file are public.
-- Connecting to real exchanges in automated tests. Use `createMockFeed()` or `createReplay()` from `"depthbook/testing"`.
+- Connecting to real exchanges in automated tests, or mocking `WebSocket`. Use `createTestMarket()` from `"depthbook/testing"`.
 - Using it for orders, balances or trading decisions. The library has nothing for them.
 
 ## Guides
 
-The same files are in the npm package, next to this one in `docs/`.
+The npm package contains them too: the changelog next to this file, the guides in `docs/`.
 
 - [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md): every export with its type
 - [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, grouping, Next.js, tests, servers
@@ -190,6 +247,7 @@ The same files are in the npm package, next to this one in `docs/`.
 
 ## Optional
 
+- [Changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md): what to change when you upgrade
 - [Demo](https://avhn.github.io/depthbook/)
 - [Expo example](https://github.com/avhn/depthbook/tree/main/examples/expo): native lists on the headless hooks
 - [Working on depthbook itself](https://github.com/avhn/depthbook/blob/main/AGENTS.md)

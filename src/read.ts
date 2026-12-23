@@ -1,6 +1,6 @@
 import { positive } from "./book.js";
 import { createOrderBook } from "./connection.js";
-import { defaults } from "./time.js";
+import { deadlines, defaults } from "./time.js";
 import {
   BookError,
   type Cancel,
@@ -80,7 +80,7 @@ export async function readOrderBook<S extends string, O extends object = Record<
       let failure: BookError | undefined;
       abort = () => reject(signal!.reason as Error);
       signal?.addEventListener("abort", abort);
-      cancel = scheduler.after(timeoutMs, () => {
+      const expire = () => {
         const reason = failure ? `. ${failure.message}` : "";
         const message = `${adapter.name} ${symbol}: No prices in ${timeoutMs} ms${reason}`;
         reject(
@@ -89,7 +89,9 @@ export async function readOrderBook<S extends string, O extends object = Record<
             retryAfterMs: failure?.retryAfterMs,
           }),
         );
-      });
+      };
+      deadlines.add(expire);
+      cancel = scheduler.after(timeoutMs, expire);
       book.on("error", (error) => {
         failure = error;
         if (error.code === "rejected") reject(error);

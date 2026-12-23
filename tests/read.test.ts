@@ -467,7 +467,7 @@ test("a loop throws when the exchange refuses the market", async () => {
 });
 
 test("both work with the simulated market", async () => {
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   feed.setRate(200);
   const { asks } = await readOrderBook(feed.options, { levels: 3 });
   expect(asks).toHaveLength(3);

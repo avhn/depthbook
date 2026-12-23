@@ -5,7 +5,7 @@ import { clock } from "./helper.js";
 
 test("a simulated connection can take a while to open", async () => {
   jest.useFakeTimers();
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   const book = createOrderBook({ ...feed.options, scheduler: clock().scheduler });
   const state = () => book.getSnapshot().status.state;
   try {
@@ -38,7 +38,7 @@ test("a simulated connection can take a while to open", async () => {
 
 test("mock feed delivers individual sub-millisecond updates and stops mid-burst", async () => {
   jest.useFakeTimers();
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   feed.setRate(2000);
   const book = createOrderBook({ ...feed.options, scheduler: clock().scheduler });
   try {

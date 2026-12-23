@@ -6,7 +6,7 @@ import { serve } from "../examples/recipes/server.js";
 
 /** A simulated market that counts how often its connections were closed. */
 function market() {
-  const feed = createMockFeed(() => 0.5);
+  const feed = createMockFeed({ random: () => 0.5 });
   feed.setRate(100);
   const closed: Mock<() => void>[] = [];
   const transport = {

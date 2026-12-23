@@ -59,7 +59,7 @@ function recorded<S extends string, O extends object>(
       rest?: unknown;
       messages: unknown[];
     };
-    const replay = createReplay(fixture.rest);
+    const replay = createReplay({ snapshot: fixture.rest });
     const book = createOrderBook({
       ...options,
       transport: replay.transport,

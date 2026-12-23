@@ -543,7 +543,10 @@ test("the level is what the view says, with nothing for display in it", () => {
 
 test("the recipe fills its form with the selected price", async () => {
   const time = clock();
-  const book = createOrderBook({ ...createMockFeed(() => 0.5).options, scheduler: time.scheduler });
+  const book = createOrderBook({
+    ...createMockFeed({ random: () => 0.5 }).options,
+    scheduler: time.scheduler,
+  });
   const saved: string[] = [];
   const { container, getByLabelText, getByRole } = render(
     <AlertForm book={book} onSave={(price) => saved.push(price)} />,

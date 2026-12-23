@@ -9,7 +9,7 @@ Everything you can import. This page is generated from the comments your editor 
 - `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
 - `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
 - `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartLabels`](#depthchartlabels), [`DepthChartProps`](#depthchartprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
-- `depthbook/testing`: [`createReplay`](#createreplay), [`Replay`](#replay), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed)
+- `depthbook/testing`: [`createTestMarket`](#createtestmarket), [`TestPrices`](#testprices), [`TestFailure`](#testfailure), [`TestMarket`](#testmarket), [`createReplay`](#createreplay), [`Replay`](#replay), [`ReplayOptions`](#replayoptions), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed), [`MockFeedOptions`](#mockfeedoptions)
 
 ## `depthbook`
 
@@ -662,7 +662,9 @@ const bid: Level = ["1.10", "2"];
 
 ### `Sequence`
 
-Decide about the next delta: apply it, drop it because the book already contains it, or report a gap to start over. `first` is true until one delta has been applied.
+Decide about the next delta: apply it, drop it because the book already contains it, or report a gap to start over. `previous` is the `seq` of the last frame.
+
+A snapshot over HTTP overlaps with the updates that arrive in the meantime. Drop those that it contains. The one after them may begin inside the snapshot, and `first` is true until it has been applied. From then on, every update has to follow the last one exactly.
 
 ```ts
 type Sequence = (previous: number, delta: Frame, first: boolean) => "apply" | "drop" | "gap";
@@ -671,7 +673,12 @@ type Sequence = (previous: number, delta: Frame, first: boolean) => "apply" | "d
 Example:
 
 ```ts
-const sequence: Sequence = (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap");
+// For a snapshot over HTTP and updates that each cover a range of numbers.
+const sequence: Sequence = (previous, { firstSeq, seq }, first) => {
+  if (first && seq <= previous) return "drop";
+  const next = previous + 1;
+  return firstSeq === next || (first && firstSeq! < next) ? "apply" : "gap";
+};
 ```
 
 ### `Transport`
@@ -1519,12 +1526,101 @@ const decimals: LadderDecimals = { price: 2, size: 5 };
 
 ## `depthbook/testing`
 
-### `createReplay`
+### `createTestMarket`
 
-Replay recorded messages through any adapter. `rest` answers every snapshot request, one microtask later. Of the built-in adapters only Binance needs it.
+Create a market for the tests of your app, without a network and without waiting. Books on it have their prices as soon as `start` returns. Without `prices`, they wait until the first `set`.
+
+The market ignores `staleMs` and `intervalMs`, so a test never waits for them. `fail("stale")` acts as if the exchange had been silent for `staleMs`. Only `timeoutMs` of `readOrderBook` is real time.
 
 ```ts
-function createReplay(rest?: unknown): Replay;
+function createTestMarket(prices?: TestPrices): TestMarket;
+```
+
+Example:
+
+```ts
+const market = createTestMarket({ bids: [["99", "2"]], asks: [["101", "1"]] });
+console.log(market.book.getView().mid); // 100
+market.fail("gap");
+console.log(market.book.getSnapshot().status.state); // "resyncing"
+```
+
+### `TestPrices`
+
+The prices of a test market. A side that you leave out stays as it is.
+
+```ts
+interface TestPrices {
+  /** All bids, each as its price and size in decimal text. They can be in any order. */
+  readonly bids?: readonly Level[];
+  /** All asks. Pass `[]` for an empty side. */
+  readonly asks?: readonly Level[];
+}
+```
+
+Example:
+
+```ts
+const prices: TestPrices = {
+  bids: [["99", "2"]],
+  asks: [
+    ["101", "1"],
+    ["102", "4"],
+  ],
+};
+```
+
+### `TestFailure`
+
+What can go wrong with a market. `rejected` is a refusal such as an unknown symbol, after which the book stops. After any other failure it tries again.
+
+```ts
+type TestFailure = Exclude<ErrorCode, "listener" | "timeout">;
+```
+
+Example:
+
+```ts
+const failure: TestFailure = "gap";
+```
+
+### `TestMarket`
+
+A market that does what your test says. When one of its functions returns, every book on it has changed and all listeners have heard about it. In a test of a component, wrap the call in `act`. If a listener calls one, that change comes after the current one, once everybody has heard it.
+
+```ts
+interface TestMarket {
+  /** Pass it to a component or function that opens a book of its own. Any number can use it. */
+  readonly options: OrderBookOptions<"TEST">;
+  /** Pass it to a component or function that expects a book. It is opened when you first ask. */
+  readonly book: OrderBook;
+  /** Change the prices. Throws a `BookError` if one is not decimal text. After `fail`, books get
+   * the new prices when the market recovers. */
+  readonly set: (prices: TestPrices) => void;
+  /** Break every connection until you call `recover`. Books hide their prices, and their status
+   * has a `BookError` with this code. Each further call is another failed attempt, except after
+   * `rejected`, when the book has stopped. A book that starts while the market fails tells its
+   * `error` listeners before `start` returns, so add them first. Do not start it again in such a
+   * listener: it would fail at once, without end. */
+  readonly fail: (code: TestFailure, reason?: string) => void;
+  /** Let books connect again, without the wait between two attempts. After `rejected`, a book also
+   * needs `start()`. */
+  readonly recover: () => void;
+}
+```
+
+Example:
+
+```ts
+const crash = ({ set }: TestMarket) => set({ bids: [["1", "1"]], asks: [["2", "1"]] });
+```
+
+### `createReplay`
+
+Replay recorded messages to test an adapter. For the tests of an app, `createTestMarket` is easier.
+
+```ts
+function createReplay(options?: ReplayOptions): Replay;
 ```
 
 Example:
@@ -1565,12 +1661,30 @@ replay.send(message);
 replay.disconnect();
 ```
 
-### `createMockFeed`
+### `ReplayOptions`
 
-Simulate a market without a network: 240 levels per side that drift at random. Pass your own random numbers, from 0 up to but not including 1, to get the same market every time. It can look different in another version of depthbook, so do not write its prices into a test.
+Options of `createReplay`.
 
 ```ts
-function createMockFeed(random: () => number = Math.random): MockFeed;
+interface ReplayOptions {
+  /** The answer to every request for a snapshot, as an object and not as text. It arrives one
+   * microtask later. Of the built-in adapters, only Binance needs it. */
+  readonly snapshot: unknown;
+}
+```
+
+Example:
+
+```ts
+const options: ReplayOptions = { snapshot: { lastUpdateId: 1, bids: [], asks: [] } };
+```
+
+### `createMockFeed`
+
+Simulate a market without a network: 240 levels per side that drift at random. It is for demos and for development. In a test, `createTestMarket` has the prices that you choose.
+
+```ts
+function createMockFeed(props: MockFeedOptions = {}): MockFeed;
 ```
 
 Example:
@@ -1606,4 +1720,22 @@ Example:
 ```ts
 feed.setRate(30);
 feed.injectGap();
+```
+
+### `MockFeedOptions`
+
+Options of `createMockFeed`.
+
+```ts
+interface MockFeedOptions {
+  /** Numbers from 0 up to but not including 1, `Math.random` by default. With numbers of your own,
+   * the market is the same every time. */
+  readonly random?: () => number;
+}
+```
+
+Example:
+
+```ts
+const options: MockFeedOptions = { random: () => 0.5 };
 ```

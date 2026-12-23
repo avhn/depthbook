@@ -6,6 +6,10 @@ function after(ms: number, run: () => void) {
   return () => clearTimeout(handle);
 }
 
+/** What ends `readOrderBook` when its time is up. A test market runs the timers of a book when
+ * something changes, but has to leave these alone. */
+export const deadlines = new WeakSet<() => void>();
+
 export const defaults: Scheduler = {
   after,
   now: () => Date.now(),

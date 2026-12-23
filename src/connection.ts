@@ -179,7 +179,8 @@ function decode<T>(data: unknown, parse: () => T): T {
     if (cause instanceof BookError && cause.code !== "invalid") throw cause;
     const text = typeof data === "string" ? data : String(JSON.stringify(data));
     const sample = text.length > 200 ? `${text.slice(0, 200)}...` : text;
-    throw new BookError("invalid", `${reasonOf(cause)} in ${sample}`, { cause });
+    const where = sample && ` in ${sample}`;
+    throw new BookError("invalid", reasonOf(cause) + where, { cause });
   }
 }
 
