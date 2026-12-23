@@ -49,6 +49,11 @@ test("the quick starts in the README are the checked examples", async () => {
   }
 });
 
+test("the logo in the README has no box behind it", async () => {
+  // GitHub paints one behind every picture from elsewhere that has both a width and a height.
+  expect(await read("README.md")).not.toMatch(/<img[^>]* width=[^>]* height=/);
+});
+
 // GitHub's anchor for a heading.
 function anchors(markdown: string) {
   const headings = markdown.replace(/^```[^]*?^```$/gm, "").matchAll(/^#+ (.+)$/gm);
