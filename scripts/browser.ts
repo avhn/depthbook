@@ -309,7 +309,7 @@ async function checkChart(browser: Browser) {
     chart.evaluate((element) => {
       const numbers = (selector: string) =>
         Array.from(element.querySelectorAll(selector), (item) => parseFloat(item.textContent));
-      const [low, , high] = numbers(".db-axis > span");
+      const [, low, , high] = numbers(".db-axis > span");
       const [price, , distance] = numbers(".db-reading b");
       const cursor = element.querySelector(".db-cursor")!.getBoundingClientRect().x;
       return { low: low!, high: high!, price: price!, distance: distance!, cursor };

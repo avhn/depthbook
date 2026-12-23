@@ -55,7 +55,8 @@ function chart(view = few, props: Partial<DepthChartProps> = {}) {
       ),
     /** What the lines above and below the plot say, item by item. */
     reading: () => itemsOf(find(".db-reading")),
-    axis: () => itemsOf(find(".db-axis")),
+    // Before the first number is something empty that it can wrap after.
+    axis: () => itemsOf(find(".db-axis")).slice(1),
     cursor: () => find(".db-cursor"),
     slider: root.queryByRole("slider") as HTMLInputElement,
     /** Move a pointer to a place between 0 at the left and 1 at the right. */
@@ -383,6 +384,27 @@ test("small prices keep their digits", () => {
   expect(reading()).toEqual(["Midpoint 0.00001229", "Spread 0.00000002", "Max 2"]);
   point(0);
   expect(reading()).toEqual(["Price 0.00001220", "Total 2", "-0.732%", "Max 2"]);
+});
+
+test("prices of any size have plain digits at the ends of the axis", () => {
+  const huge = viewOf([`99${"0".repeat(20)}`], [`101${"0".repeat(20)}`]);
+  const { axis, unmount } = chart(huge, createLadderFormat(huge, { price: 0 }));
+  expect(axis().join(" ")).toMatch(/^9898\d{18} 10{22} 1010\d{19}$/);
+  unmount();
+  // Further from zero than toFixed can go.
+  const tiny = viewOf([`0.${"0".repeat(96)}1`], [`0.${"0".repeat(96)}3`]);
+  const { axis: ends, reading, point } = chart(tiny, { range: 1e-5 });
+  expect(ends()).toEqual([
+    `0.${"0".repeat(96)}199998`,
+    `0.${"0".repeat(96)}2`,
+    `0.${"0".repeat(96)}200002`,
+  ]);
+  point(0);
+  expect(reading()[0]).toBe(`Midpoint 0.${"0".repeat(96)}2`);
+  cleanup();
+  const narrow = chart(viewOf(["100"], ["100"]), { range: 1e-120 });
+  narrow.point(0);
+  expect(narrow.reading()[0]).toBe("Price 100");
 });
 
 test("a page goes on with what the server has rendered", async () => {

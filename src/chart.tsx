@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type MouseEvent, type ReactElement } from "react";
 import { usedPlacesOf } from "./book.js";
-import { plain, type LadderFormat } from "./format.js";
+import { fixed, plain, type LadderFormat } from "./format.js";
 import { isActiveElement, type BookStyle, type LadderLevel } from "./ladder.js";
 import type { OrderBookView } from "./types.js";
 
@@ -171,6 +171,7 @@ interface Speech {
 type Fact = readonly [name: keyof DepthChartLabels | "distance", value: string, side?: Side];
 
 // What finds no room wraps to a second line that nobody sees, because half a number is a wrong one.
+// If even one fact is too long, its number wraps.
 const line = {
   display: "flex",
   flexWrap: "wrap",
@@ -229,7 +230,7 @@ export function DepthChart({
     return [
       ["price", formatPrice(level.price), level.side],
       ["total", formatSize(level.total)],
-      ["distance", `${distance > 0 ? "+" : ""}${distance.toFixed(digits)}%`],
+      ["distance", `${distance > 0 ? "+" : ""}${fixed(distance, digits)}%`],
     ];
   }
   const textOf = (facts: readonly Fact[]) =>
@@ -312,7 +313,7 @@ export function DepthChart({
       // Both ends must differ from the midpoint, however short the range is.
       Math.ceil(-Math.log10(drawing.radius)),
     );
-    return formatPrice((drawing.mid + direction * drawing.radius).toFixed(places));
+    return formatPrice(fixed(drawing.mid + direction * drawing.radius, places));
   }
   return (
     <div
@@ -321,8 +322,14 @@ export function DepthChart({
     >
       <div className="db-reading" aria-hidden="true" style={line}>
         {factsOf(level).map(([name, value, side]) => (
-          <span key={name}>
-            <span className="db-word">{words[name]}</span> <b data-side={side}>{value}</b>
+          <span key={name} style={{ whiteSpace: "normal" }}>
+            {/* As two boxes, the number can wrap even after an empty word. */}
+            <span className="db-word" style={{ display: "inline-block" }}>
+              {words[name]}
+            </span>{" "}
+            <b data-side={side} style={{ display: "inline-block", whiteSpace: "nowrap" }}>
+              {value}
+            </b>
           </span>
         ))}
         {drawing && (
@@ -396,8 +403,10 @@ export function DepthChart({
         )}
       </div>
       <div className="db-axis" aria-hidden="true" style={{ ...line, columnGap: 0 }}>
+        {/* What is too long only wraps when something stands before it. */}
+        <span style={{ height: "100%" }} />
         <span>{edge(-1)}</span>
-        {/* The midpoint is the first to go. It only wraps when something stands before it. */}
+        {/* The midpoint is the first to go. */}
         <span style={{ ...line, columnGap: 0, flex: 1, minWidth: "1em", justifyContent: "center" }}>
           <span style={{ height: "100%" }} />
           <span style={{ margin: "0 1em" }}>{drawing && quote[0]![1]}</span>
