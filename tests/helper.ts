@@ -1,6 +1,7 @@
 import {
   createOrderBook,
   defineAdapter,
+  type Feed,
   type Frame,
   type Scheduler,
   type Socket,
@@ -19,7 +20,12 @@ export function clock() {
       tasks.delete(task);
     };
   }
-  const scheduler: Scheduler = { after, frame: (fn) => after(16, fn), random: () => 0 };
+  const scheduler: Scheduler = {
+    now: () => now,
+    after,
+    frame: (run) => after(16, run),
+    random: () => 0,
+  };
   function advance(ms: number) {
     const end = now + ms;
     for (;;) {
@@ -65,6 +71,12 @@ export function network(fetch: Transport["fetch"] = () => new Promise(() => {}))
     sockets[index]!.onmessage?.({ data });
   }
   return { transport, sockets, open: (index: number) => sockets[index]!.onopen?.(), send };
+}
+/** The frames in one message. */
+export function read(feed: Feed, text: string) {
+  const frames = feed.parse(text);
+  if (frames === "closing") throw new Error("Expected frames");
+  return frames;
 }
 export const adapter = defineAdapter({
   name: "test",

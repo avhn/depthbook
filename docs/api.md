@@ -2,7 +2,7 @@
 
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.
 
-- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
+- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
 - `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
 - `depthbook/okx`: [`okx`](#okx), [`okxChecksum`](#okxchecksum), [`OkxSymbol`](#okxsymbol)
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
@@ -89,7 +89,7 @@ Example:
 
 ```ts
 const markets: OrderBookOptions[] = [
-  { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 100 } },
+  { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 5000 } },
   { adapter: okx, symbol: "BTC-USDT" },
 ];
 ```
@@ -145,7 +145,8 @@ interface ViewOptions {
   /** Rows per side, counted after grouping. A positive integer, 20 by default. */
   readonly levels?: number;
   /** Price step as decimal text, such as `"0.5"`. Bids round down and asks round up, so a
-   * grouped price is never better than the real one. Ungrouped by default. */
+   * grouped price is never better than the real one. A group that reaches beyond the last level
+   * of the book is left out, so a very large step can leave no rows. Ungrouped by default. */
   readonly grouping?: string;
 }
 ```
@@ -222,9 +223,11 @@ interface BookSnapshot {
    * Coinbase and Kraken, which count per connection. */
   readonly seq: number | null;
   /** Exchange time of the last accepted message in Unix milliseconds. Null when `seq` is.
-   * Binance sends no time with a snapshot, so right after one this is when it arrived. */
+   * Binance sends no time with a snapshot, so right after one this is when it arrived. When the
+   * book changes to another connection, this can fall, because the last message of the old one may
+   * have been a heartbeat. */
   readonly ts: number | null;
-  /** Snapshots and updates accepted since the book was created, across reconnects. */
+  /** Snapshots and updates accepted since the book was created, across all connections. */
   readonly updates: number;
   /** `verified` when the last message carried a checksum and the book matched it. */
   readonly checksum: "verified" | "unavailable";
@@ -311,7 +314,14 @@ The error given to `error` listeners and carried by a failed status. The message
 class BookError extends Error {
   /** Machine-readable reason. Branch on this, not on the message. */
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string, options?: ErrorOptions);
+  /** How long the exchange has asked to wait, in milliseconds. 0 if it has not. The book plans no
+   * request before that is over, and a retry adds its usual delay. To skip the wait, call `close` and then `start`. */
+  readonly retryAfterMs: number;
+  constructor(
+    code: ErrorCode,
+    message: string,
+    options: ErrorOptions & { readonly retryAfterMs?: number | undefined } = {},
+  );
 }
 ```
 
@@ -327,7 +337,7 @@ book.on("error", (error) => {
 
 Why a connection or an update failed.
 
-- `gap`: an update is missing, repeated or out of order.
+- `gap`: an update is missing, repeated or out of order, or the price has moved past the last level that the book knows.
 - `checksum`: the book does not match the checksum the exchange sent.
 - `transport`: the socket, the snapshot request or the exchange itself failed.
 - `stale`: nothing usable arrived within `staleMs`.
@@ -373,9 +383,10 @@ interface Adapter<S extends string = string, O extends object = object> {
   /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
-   * compared with the `checksum` of a frame. */
+   * compared with the `checksum` of a frame. While this runs, `getView` returns no prices. */
   readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
-  /** Levels per side the exchange maintains. Deeper ones are dropped after each update. */
+  /** Levels per side that the exchange keeps up to date.
+   * @deprecated Return it from `connect` as `depth`. This one will be gone in 0.6.0. */
   readonly feedDepth?: number;
 }
 ```
@@ -398,26 +409,66 @@ interface Feed {
   readonly subscribe?: readonly string[];
   /** Text to send every 15 seconds while the book is live, or every half `staleMs` if that is
    * shorter. The wait begins with the first message after the last ping, so a ping that is
-   * followed by silence is not repeated. It is also sent once after a REST snapshot that no update has joined
-   * yet, so that a quiet market does not have to wait for a change. */
+   * followed by silence is not repeated. It is also sent once after a REST snapshot that no
+   * update has joined yet, so that a quiet market does not have to wait for a change. */
   readonly ping?: string;
   /** Turn one message into frames. Return an empty array for heartbeats, pongs and
-   * acknowledgements: they show that the exchange still answers. Throw a `BookError` with
-   * the code `rejected` when it refuses the symbol for good. */
-  readonly parse: (text: string) => readonly Frame[];
+   * acknowledgements: they show that the exchange still answers. Return `"closing"` when it
+   * announces that it will close this connection. The book opens the next one within 25 seconds
+   * and stays live. Throw a `BookError` with the code `rejected` when the exchange refuses the
+   * symbol for good. */
+  readonly parse: (text: string) => readonly Frame[] | "closing";
   /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
    * when an update joins the snapshot, or when a message without frames shows that none was
    * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
-  readonly snapshot?:
-    { readonly url: string; readonly parse: (json: unknown) => Frame } | undefined;
+  readonly snapshot?: SnapshotRequest;
+  /** Levels per side that the exchange keeps up to date, if it does not send all of them. */
+  readonly depth?: number;
+  /** What it means when an update leaves more than `depth` levels on a side. `"drop"` is the
+   * default: the exchange does not say which levels fall out, so the book removes the deepest.
+   * `"gap"`: the exchange always says so, and one level too many proves that an update is
+   * missing. */
+  readonly surplus?: "drop" | "gap";
+  /** Milliseconds after which the exchange closes every connection. After 80 to
+   * 90 percent of this time, the book opens the next one and changes over once that has caught up.
+   * It looks at the clock every five seconds, so this should be a minute or more. */
+  readonly lifetimeMs?: number;
 }
 ```
 
 Example:
 
 ```ts
-const feed: Feed = binance.connect("BTCUSDT", { limit: 100 });
+const feed: Feed = binance.connect("BTCUSDT", { limit: 5000 });
 console.log(feed.url);
+```
+
+### `SnapshotRequest`
+
+A snapshot that has to be requested, because the socket sends only changes.
+
+```ts
+interface SnapshotRequest {
+  /** Address of the snapshot. */
+  readonly url: string;
+  /** Levels per side that the address asks for. A side that comes back with that many was cut
+   * off, and what lies beyond is unknown. The book then ends at its last price and requests
+   * another snapshot when half of the levels are used up, but on one connection not sooner than
+   * 5 ms per level after the last answer. Leave this out if the snapshot is always complete. */
+  readonly limit?: number;
+  /** Turn the decoded JSON into a frame of the kind `snapshot`. */
+  readonly parse: (json: unknown) => Frame;
+}
+```
+
+Example:
+
+```ts
+const request: SnapshotRequest = {
+  url: "https://feed.example.com/book?levels=1000",
+  limit: 1000,
+  parse: (json) => ({ ...(json as Frame), kind: "snapshot" }),
+};
 ```
 
 ### `Frame`
@@ -426,7 +477,7 @@ One exchange message in the engine's terms. Sizes are absolute, not differences.
 
 ```ts
 interface Frame {
-  /** A `snapshot` starts a book, a `delta` changes it. */
+  /** A `snapshot` starts the book or replaces all of it, a `delta` changes it. */
   readonly kind: "snapshot" | "delta";
   /** Sequence after this frame, a nonnegative safe integer. */
   readonly seq: number;
@@ -491,11 +542,12 @@ Replaces the network, one half or both. By default the native WebSocket and fetc
 
 ```ts
 interface Transport {
-  /** Open a socket for a feed URL. Return it before calling any of its handlers. A book that
-   * checks itself opens a second one while the first is still in use. */
+  /** Open a socket for a feed URL. Return it before calling any of its handlers. A book can ask
+   * for a second one while the first is still in use. */
   readonly socket?: (url: string) => Socket;
   /** Load a REST snapshot and return its decoded JSON. If the exchange answers with an error,
-   * return that as well: the Binance adapter knows which ones are final. */
+   * return that as well: the Binance adapter knows which ones are final. If it asks you to
+   * wait, throw a `BookError` with `retryAfterMs` instead. */
   readonly fetch?: (url: string, signal: AbortSignal) => Promise<unknown>;
 }
 ```
@@ -506,6 +558,8 @@ Example:
 const transport: Transport = {
   fetch: async (url, signal) => {
     const response = await fetch(`/proxy?url=${encodeURIComponent(url)}`, { signal });
+    const seconds = Number(response.headers.get("Retry-After"));
+    if (seconds) throw new BookError("transport", "Busy", { retryAfterMs: seconds * 1000 });
     return response.json();
   },
 };
@@ -544,6 +598,9 @@ Clock and randomness, replaceable in tests.
 
 ```ts
 interface Scheduler {
+  /** The time of day in milliseconds, like `Date.now()`. A simulated clock has to agree with
+   * `after`: when `after(250, run)` calls `run`, `now()` is 250 higher than before. */
+  readonly now: () => number;
   /** Run once after a delay in milliseconds, never inside the call. The returned function has to
    * stop the timer. */
   readonly after: (milliseconds: number, run: () => void) => Cancel;
@@ -595,14 +652,15 @@ const typed = "ethusdt".toUpperCase() as BinanceSymbol;
 
 ### `BinanceOptions`
 
-Depth of the first snapshot and speed of the updates.
+Depth of every snapshot and speed of the updates.
 
 ```ts
 interface BinanceOptions {
-  /** Levels per side in the snapshot, 1000 by default. Deeper levels stay unknown until they
-   * change, so levels can be missing once the price has moved beyond the snapshot. A larger
-   * limit reaches further and uses more of your request allowance. */
-  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000 | 7500;
+  /** Levels per side in the snapshot, 1000 by default. The book ends where the snapshot does,
+   * and gets another one when half of the levels are used up. A larger limit reaches further and
+   * costs more: Binance gives 1000 levels a weight of 50, 5000 levels 250 and 7500 levels 500,
+   * and allows an address 6000 per minute. */
+  readonly limit?: 1000 | 5000 | 7500;
   /** Milliseconds between updates, 100 by default. */
   readonly speed?: 100 | 1000;
 }
@@ -757,7 +815,7 @@ const options: KrakenOptions = { depth: 500 };
 
 ### `bybit`
 
-Bybit spot v5 `orderbook` channel. Update numbers have to grow, but Bybit does not promise that they grow by one, so a lost message can go unnoticed. A new snapshot replaces the book, for example after Bybit restarts.
+Bybit spot v5 `orderbook` channel. Update numbers have to grow, but Bybit does not promise that they grow by one. A lost message shows when it leaves a level too many. If it only changed sizes, it goes unnoticed until those change again. A new snapshot replaces the book, for example after Bybit restarts.
 
 ```ts
 const bybit: Adapter<BybitSymbol, BybitOptions>;

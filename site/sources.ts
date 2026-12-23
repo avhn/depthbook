@@ -50,7 +50,9 @@ function lossy(adapter: Adapter): Adapter {
         parse(text) {
           const frames = scout.parse(text);
           const book = victim;
-          if (!book || !frames.some((frame) => isNearTop(book, frame))) return feed.parse(text);
+          if (!book || frames === "closing" || !frames.some((frame) => isNearTop(book, frame))) {
+            return feed.parse(text);
+          }
           victim = undefined;
           return [];
         },
@@ -73,6 +75,6 @@ export const sources: readonly Source[] = [
     bybit,
     "",
     "USDT",
-    ". Bybit's numbers may skip, so depthbook cannot tell when one is lost.",
+    ". Bybit's numbers may skip, so a lost update only shows when it leaves a level too many.",
   ),
 ];

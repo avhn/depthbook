@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 4.6 kB gzip" src="https://img.shields.io/badge/core-4.6%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 5.9 kB gzip" src="https://img.shields.io/badge/core-5.9%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -65,13 +65,13 @@ export function Market() {
 
 ## Exchanges
 
-| Import               | Symbol     | Levels per side                            | How a missing message is noticed                                         |
-| -------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------------------------ |
-| `depthbook/binance`  | `BTCUSDT`  | 1000 at first, up to 7500 with `limit`     | Update ranges have to join up, starting at the snapshot                  |
-| `depthbook/okx`      | `BTC-USDT` | 400                                        | Each update names the one before it                                      |
-| `depthbook/coinbase` | `BTC-USD`  | All                                        | One sequence counts every message on the connection                      |
-| `depthbook/kraken`   | `BTC/USD`  | 100. Also 10, 25, 500 or 1000 with `depth` | A checksum over the ten best levels                                      |
-| `depthbook/bybit`    | `BTCUSDT`  | 50. Also 1, 200 or 1000 with `depth`       | Update numbers must grow but may skip, so a lost update can go unnoticed |
+| Import               | Symbol     | Levels per side                            | How a missing message is noticed                        |
+| -------------------- | ---------- | ------------------------------------------ | ------------------------------------------------------- |
+| `depthbook/binance`  | `BTCUSDT`  | 1000. Also 5000 or 7500 with `limit`       | Update ranges have to join up, starting at the snapshot |
+| `depthbook/okx`      | `BTC-USDT` | 400                                        | Each update names the one before it                     |
+| `depthbook/coinbase` | `BTC-USD`  | All                                        | One sequence counts every message on the connection     |
+| `depthbook/kraken`   | `BTC/USD`  | 100. Also 10, 25, 500 or 1000 with `depth` | A checksum over the ten best levels                     |
+| `depthbook/bybit`    | `BTCUSDT`  | 50. Also 1, 200 or 1000 with `depth`       | A level too many. Update numbers must grow but may skip |
 
 All five are spot markets, read from public channels. Prices appear within a few seconds of `start()`. Binance takes the longest, because its snapshot is a separate request. The exact rules are in [architecture](docs/architecture.md#rules-per-exchange).
 
@@ -82,8 +82,9 @@ Any other feed needs a function that returns its address and one that reads its 
 | What happens                                             | What the book does                                                                        |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | An update is missing, or a checksum does not match       | Hides its prices, reconnects and starts from a new snapshot                               |
-| The connection breaks, or nothing arrives for 30 seconds | The same, waiting longer after each failure, up to 30 seconds                             |
+| The connection breaks, or nothing arrives for 30 seconds | The same, waiting up to 30 seconds, or longer if the exchange asks for it                 |
 | The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live` |
+| The exchange is about to close the connection            | Opens the next one first and changes over without hiding a price                          |
 | The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. Call `start()` to try again      |
 
 Whatever interrupts the book also reaches the `error` event, with a code to branch on and a message that names the market:
@@ -100,7 +101,7 @@ The [API reference](docs/api.md#errorcode) lists all codes. For your users, `get
 
 ## Reading the book
 
-`book.getView({ levels: 20, grouping: "0.5" })` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one.
+`book.getView({ levels: 20, grouping: "0.5" })` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one. A last group that the book knows only in part is left out.
 
 Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are ordinary numbers for display. `book.close()` disconnects and empties the book, and `start()` opens it again.
 
@@ -139,9 +140,9 @@ Minified and gzipped, without React:
 
 | Import                                |          Size |
 | ------------------------------------- | ------------: |
-| `depthbook`                           |        4.6 kB |
-| One exchange                          | 1.0 to 1.6 kB |
-| `depthbook/react`, including the core |        7.5 kB |
+| `depthbook`                           |        5.9 kB |
+| One exchange                          | 0.9 to 1.5 kB |
+| `depthbook/react`, including the core |        8.8 kB |
 | `depthbook/testing`                   |        1.1 kB |
 
 CI fails when an import exceeds its budget or the size in this table.
@@ -174,7 +175,7 @@ The package contains [`llms.txt`](https://github.com/avhn/depthbook/blob/main/ll
 - [Recipes](docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
 - [Architecture](docs/architecture.md): the rules per exchange, precision and limits
 - [Usage policy](docs/usage-policy.md): versions, runtimes and exchange terms
-- [Benchmarks](docs/benchmarks.md)
+- [What a book costs](docs/benchmarks.md): processor time and memory, measured with real trading
 - [Changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md)
 - [Contributing](https://github.com/avhn/depthbook/blob/main/CONTRIBUTING.md)
 

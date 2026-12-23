@@ -205,9 +205,13 @@ test("Coinbase advances sequence for control messages, merges batched events and
   send(5, "l2_data", [event("update", "bid")]);
   expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
 });
-test("a server that Binance is about to shut down does not end the connection early", () => {
-  const notice = '{"e":"serverShutdown","E":1770123456789,"T":1770124000000}';
-  expect(binance.connect("BTCUSDT").parse(notice)).toEqual([]);
+test("Binance and OKX say when they are about to close a connection", () => {
+  const shutdown = '{"e":"serverShutdown","E":1770123456789,"T":1770124000000}';
+  expect(binance.connect("BTCUSDT").parse(shutdown)).toBe("closing");
+  const notice = (code: string) => JSON.stringify({ event: "notice", code, msg: "", connId: "a4" });
+  expect(okx.connect("BTC-USDT").parse(notice("64008"))).toBe("closing");
+  // OKX announces other things, too.
+  expect(okx.connect("BTC-USDT").parse(notice("64009"))).toEqual([]);
 });
 test("malformed or misrouted market data fails closed", () => {
   const b = binance.connect("ETHUSDT", { speed: 1000 });

@@ -6,6 +6,7 @@ import {
   defineAdapter,
   type BookSnapshot,
   type Frame,
+  type Level,
   type Scheduler,
   type Socket,
 } from "depthbook";
@@ -20,7 +21,7 @@ test("a book survives whatever its callbacks do", async () => {
       fc.infiniteStream(fc.nat(99)),
       fc.boolean(),
       fc.boolean(),
-      fc.constantFrom(undefined, 20),
+      fc.constantFrom(undefined, 5001),
       async (dice, hasRest, isImmediate, intervalMs) => {
         const roll = () => Number(dice.next().value);
         const chance = (percent: number) => roll() < percent;
@@ -29,18 +30,27 @@ test("a book survives whatever its callbacks do", async () => {
         const problems: unknown[] = [];
 
         // The market is the size of its best bid after each update. Quiet updates repeat it, and
-        // every other one is larger than all before.
+        // every other one is larger than all before. For some of the time there are three more
+        // bids, so a snapshot that contains them is used up when they go.
         const history = [1];
+        const deeper = (seq: number) => (history[seq]! % 12 < 6 ? ["8", "7", "6"] : []);
         const latest = () => history.length - 1;
         const lagging = () => Math.max(0, latest() - (isCalm ? 0 : roll() % 2));
         const quiet = chance(50) ? 100 : 30;
         function read(seq: number, kind: Frame["kind"]): Frame {
           const isQuiet = kind === "delta" && history[seq] === history[seq - 1];
+          const gone = kind === "delta" && !deeper(seq).length ? deeper(seq - 1) : [];
           return {
             kind,
             seq,
             ts: seq,
-            bids: isQuiet ? [] : [["9", String(history[seq])]],
+            bids: isQuiet
+              ? []
+              : [
+                  ["9", String(history[seq])],
+                  ...deeper(seq).map((price): Level => [price, "1"]),
+                  ...gone.map((price): Level => [price, "0"]),
+                ],
             asks: kind === "delta" ? [] : [["11", "1"]],
             ...(chance(20) && { checksum: isCalm || chance(97) ? 1 : 2 }),
           };
@@ -56,7 +66,11 @@ test("a book survives whatever its callbacks do", async () => {
             history.push(chance(quiet) ? history.at(-1)! : history.length + 1);
           }
           const message = JSON.stringify(updates(first));
-          for (const messages of mail.values()) if (isCalm || chance(98)) messages.push(message);
+          for (const messages of mail.values()) {
+            if (isCalm || chance(98)) messages.push(message);
+            // Now and then the exchange announces that it will close a connection.
+            if (!isCalm && chance(10)) messages.push("closing");
+          }
         }
         function subscribe(socket: Socket) {
           const seq = lagging();
@@ -67,6 +81,9 @@ test("a book survives whatever its callbacks do", async () => {
           const data = socket && mail.get(socket)?.shift();
           if (data) socket.onmessage?.({ data });
         }
+
+        // Until a checksum has been compared, a book can be live and still show nothing.
+        let isVerifying = false;
 
         // Whoever speaks last wins, also when one call happens inside another.
         let wanted = false;
@@ -113,6 +130,8 @@ test("a book survives whatever its callbacks do", async () => {
 
         const time = clock();
         const screen = clock();
+        // The time of day jumps when a computer wakes up or somebody sets its clock.
+        let skew = 0;
         const planned =
           ({ scheduler }: { scheduler: Scheduler }): Scheduler["after"] =>
           (ms, run) => {
@@ -133,10 +152,14 @@ test("a book survives whatever its callbacks do", async () => {
                 ping: "ping",
                 subscribe: ["log in", "subscribe"],
                 parse: (text: string) =>
-                  answer(() => (text === "pong" ? [] : (JSON.parse(text) as Frame[]))),
+                  answer(() => {
+                    if (text === "closing") return text;
+                    return text === "pong" ? [] : (JSON.parse(text) as Frame[]);
+                  }),
                 ...(hasRest && {
                   snapshot: {
                     url: "rest",
+                    limit: 4,
                     parse: (seq: unknown) => answer(() => read(Number(seq), "snapshot")),
                   },
                 }),
@@ -151,7 +174,10 @@ test("a book survives whatever its callbacks do", async () => {
             },
             checksum() {
               if (!wanted) problems.push("Asked for a checksum after closing");
+              const before = isVerifying;
+              isVerifying = true;
               meddle();
+              isVerifying = before;
               return 1;
             },
           }),
@@ -159,7 +185,11 @@ test("a book survives whatever its callbacks do", async () => {
           staleMs: 100,
           intervalMs,
           scheduler: {
-            // No other timer is this short. It belongs to the listeners, not to a connection.
+            now() {
+              if (chance(20)) meddle();
+              return time.now() + skew;
+            },
+            // No other timer has this length. It belongs to the listeners, not to a connection.
             after: (ms, run) => planned(ms === intervalMs ? screen : time)(ms, run),
             frame(run) {
               if (isImmediate) run();
@@ -167,7 +197,8 @@ test("a book survives whatever its callbacks do", async () => {
             },
             random() {
               meddle();
-              return roll() / 100;
+              // Zero is the shortest wait, and the most interesting one.
+              return chance(50) ? 0 : roll() / 100;
             },
           },
           transport: {
@@ -195,8 +226,15 @@ test("a book survives whatever its callbacks do", async () => {
               meddle();
               signal.addEventListener("abort", meddle);
               // The market can move on while this is on its way.
-              if (isCalm || chance(97)) return Promise.resolve(lagging());
-              return Promise.reject(new Error("Offline"));
+              if (isCalm || chance(95)) return Promise.resolve(lagging());
+              // Some requests are never answered.
+              if (chance(50)) return new Promise(() => {});
+              const isBusy = chance(50);
+              return Promise.reject(
+                isBusy
+                  ? new BookError("transport", "Busy", { retryAfterMs: 50 })
+                  : new Error("Offline"),
+              );
             },
           },
         });
@@ -233,9 +271,12 @@ test("a book survives whatever its callbacks do", async () => {
         function check() {
           const { status, seq } = book.getSnapshot();
           const isLive = status.state === "live";
-          const shown = Number(book.getView().bids[0]?.size ?? 0);
+          const { bids } = book.getView();
+          const shown = Number(bids[0]?.size ?? 0);
           const right = isLive ? history[seq ?? -1] : 0;
+          if (isVerifying && !shown) return;
           if (shown !== right) problems.push(`${status.state} at ${seq}: ${shown}, not ${right}`);
+          if (isLive && bids.length !== deeper(seq!).length + 1) problems.push("A wrong level");
           if (isLive && shown < newest) problems.push(`Went back from ${newest} to ${shown}`);
           newest = shown;
         }
@@ -260,6 +301,13 @@ test("a book survives whatever its callbacks do", async () => {
           expect(time.tasks.size).toBeGreaterThan(0);
         }
 
+        // A connection that fails while it opens, for example because that took too long, says so a
+        // moment later.
+        async function settle() {
+          if (wanted && !refusal && !time.tasks.size) await Promise.resolve();
+          checkSettled();
+        }
+
         // Nobody waits longer than a frame for a status or an interval for prices, unless the book
         // changes again in the meantime.
         function showFrame() {
@@ -277,7 +325,7 @@ test("a book survives whatever its callbacks do", async () => {
           socket.onopen?.();
         }
         start();
-        checkSettled();
+        await settle();
         for (let step = 0; step < 100; step++) {
           const current = net.sockets.filter((socket) => !socket.closed);
           // Now and then a connection that should be gone still has something to say.
@@ -289,6 +337,7 @@ test("a book survives whatever its callbacks do", async () => {
           else if (!wanted && chance(50)) start();
           else if (status.state === "resyncing" && chance(50)) time.advance(status.delay);
           else if (action < 1) close();
+          else if (action < 2) skew += (roll() - 50) * 10;
           else if (action < 21) time.advance(roll() / 2);
           else if (action < 27) showFrame();
           else if (action < 40) await Promise.resolve();
@@ -297,7 +346,7 @@ test("a book survives whatever its callbacks do", async () => {
           else if (!opened.has(socket)) open(socket);
           else if (action < 51) socket.onclose?.({ code: 1006 });
           else deliver(socket);
-          checkSettled();
+          await settle();
         }
 
         // Whatever happened, the next start brings the book back and tells everybody.
@@ -319,4 +368,4 @@ test("a book survives whatever its callbacks do", async () => {
     ),
     { numRuns: Number(process.env.RUNS ?? 1000) },
   );
-});
+}, 60_000);

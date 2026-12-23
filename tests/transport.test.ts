@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { createOrderBook, type BookError, type Socket } from "depthbook";
+import { BookError, createOrderBook, type Socket } from "depthbook";
 import { binance } from "depthbook/binance";
 import { okx } from "depthbook/okx";
-import { clock } from "./helper.js";
+import { clock, network } from "./helper.js";
 
 const natives = ["WebSocket", "fetch"].map(
   (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)!] as const,
@@ -88,7 +88,14 @@ for (const [name, answer, state, code, message] of [
     () => new Response('{"code":-1003,"msg":"Too much request weight"}', { status: 429 }),
     "resyncing",
     "transport",
-    'HTTP 429 {"code":-1003,"msg":"Too much request weight"}',
+    "HTTP 429",
+  ],
+  [
+    "a simulated answer without headers",
+    () => ({ ok: false, status: 404, text: () => Promise.resolve("Not here") }) as Response,
+    "error",
+    "rejected",
+    "HTTP 404 Not here",
   ],
   [
     "a request the browser blocked",
@@ -122,6 +129,27 @@ for (const [name, answer, state, code, message] of [
     });
     book.close();
   });
+
+test("an error that a request of your own throws stays the cause", async () => {
+  class ProxyError extends BookError {
+    readonly status = 502;
+  }
+  const { sockets, transport } = network(() =>
+    Promise.reject(new ProxyError("transport", "Bad gateway", { retryAfterMs: 5000 })),
+  );
+  const { scheduler } = clock();
+  const book = createOrderBook({ adapter: binance, symbol: "BTCUSDT", scheduler, transport });
+  const errors: BookError[] = [];
+  book.on("error", (error) => errors.push(error));
+  book.start();
+  sockets[0]!.onopen?.();
+  await settle();
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).toMatchObject({ code: "transport", retryAfterMs: 5000 });
+  expect(errors[0]?.message).toBe("Binance BTCUSDT: Snapshot request failed: Bad gateway");
+  expect(errors[0]?.cause).toBeInstanceOf(ProxyError);
+  book.close();
+});
 
 test("the reason of a native close event reaches the error", () => {
   for (const [event, detail] of [

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { dirname, join, relative } from "node:path";
 import { examples, reference } from "../scripts/api.js";
 import manifest from "../package.json";
-import { compile } from "./compile.js";
+import { compile, patience } from "./compile.js";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) => Bun.file(join(root, path)).text();
@@ -12,9 +12,13 @@ test("the API reference matches the doc comments (run `bun run docs`)", async ()
   expect(await read("docs/api.md")).toBe(await reference());
 });
 
-test("every example in a doc comment compiles", async () => {
-  expect(await compile([await examples()])).toContain("No type errors");
-});
+test(
+  "every example in a doc comment compiles",
+  async () => {
+    expect(await compile([await examples()])).toContain("No type errors");
+  },
+  patience,
+);
 
 test("every recipe is a file that CI compiles", async () => {
   const recipes = await read("docs/recipes.md");

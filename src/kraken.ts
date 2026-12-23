@@ -66,21 +66,6 @@ function levels(value: unknown): Level[] {
   });
 }
 
-// feedDepth is adapter-wide. For smaller subscriptions Kraken sends no deletes for
-// displaced prices. Emit them only after processing the entire batch in wire order.
-function trim(prices: Map<number, string>, rows: Level[], depth: number, direction: 1 | -1) {
-  for (const [price, size] of rows) {
-    if (Number(size)) prices.set(Number(price), price);
-    else prices.delete(Number(price));
-  }
-  if (prices.size <= depth) return;
-  const ordered = [...prices.keys()].sort((left, right) => (left - right) * direction);
-  for (const key of ordered.slice(depth)) {
-    rows.push([prices.get(key)!, "0"]);
-    prices.delete(key);
-  }
-}
-
 /** Kraken spot v2 `book` channel. Every message carries a checksum over the ten best levels,
  * and the book has to match it. Kraken sends no sequence, so `seq` counts the book messages of
  * the connection. A replay needs the original JSON text, because the zeros in it count.
@@ -93,7 +78,6 @@ function trim(prices: Map<number, string>, rows: Level[], depth: number, directi
  */
 export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
   name: "Kraken",
-  feedDepth: 1000,
   checksum: krakenChecksum,
   sequence: (previous, delta) => (delta.seq === previous + 1 ? "apply" : "gap"),
   connect(symbol, { depth = 100 } = {}) {
@@ -102,11 +86,11 @@ export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
       reject(`Depth must be 10, 25, 100, 500 or 1000, got ${String(depth)}`);
     }
     const params = { channel: "book", symbol: [symbol], depth, snapshot: true };
-    const bidPrices = new Map<number, string>();
-    const askPrices = new Map<number, string>();
     let localSequence = 0;
     return {
       url: "wss://ws.kraken.com/v2",
+      // Kraken does not say when a price drops out at the end.
+      depth,
       subscribe: [JSON.stringify({ method: "subscribe", params })],
       parse(text) {
         const message = parse(text);
@@ -122,23 +106,14 @@ export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
         const ts = rfc3339(item.timestamp);
         const checksum = integer(item.checksum);
         if (checksum < 0 || checksum > 0xffffffff) invalid("Invalid Kraken checksum");
-        const bids = levels(item.bids);
-        const asks = levels(item.asks);
-        if (message.type === "snapshot") {
-          if (bids.length > depth || asks.length > depth) invalid();
-          bidPrices.clear();
-          askPrices.clear();
-        }
-        trim(bidPrices, bids, depth, -1);
-        trim(askPrices, asks, depth, 1);
         return [
           {
             kind: message.type === "snapshot" ? "snapshot" : "delta",
-            seq: ++localSequence,
             ts,
-            bids,
-            asks,
+            bids: levels(item.bids),
+            asks: levels(item.asks),
             checksum,
+            seq: ++localSequence,
           },
         ];
       },

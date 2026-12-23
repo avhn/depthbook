@@ -38,23 +38,28 @@ function canonical(text: string) {
 class Side {
   private keys: number[] = [];
   private rows = new Map<number, Level>();
-  constructor(private direction: 1 | -1) {}
-
-  copy() {
-    const side = new Side(this.direction);
-    side.keys = this.keys.slice();
-    side.rows = new Map(this.rows);
-    return side;
+  // Where a snapshot was cut off. Prices beyond it exist, but nobody has said which.
+  private edge: number;
+  constructor(
+    private direction: 1 | -1,
+    private depth: number,
+    private requested: number,
+    private isExact: boolean,
+  ) {
+    this.edge = direction * Infinity;
   }
 
-  apply(levels: readonly Level[], reset: boolean, limit: number) {
+  apply(levels: readonly Level[], reset: boolean) {
     if (reset) {
       this.rows.clear();
       this.keys = [];
+      this.edge = this.direction * Infinity;
     }
     for (const [price, size] of levels) {
       const key = numberOf(price, "price");
       const quantity = numberOf(size, "size");
+      // One known price among unknown ones says nothing.
+      if ((key - this.edge) * this.direction > 0) continue;
       const previous = this.rows.get(key);
       if (previous && previous[0] !== price && canonical(previous[0]) !== canonical(price)) {
         throw new BookError(
@@ -75,8 +80,17 @@ class Side {
       this.keys = Array.from(this.rows.keys()).sort(
         (left, right) => (left - right) * this.direction,
       );
+      if (levels.length >= this.requested) this.edge = this.keys.at(-1) ?? this.edge;
     }
-    while (this.keys.length > limit) this.rows.delete(this.keys.pop()!);
+    if (this.isExact && this.keys.length > this.depth) {
+      const message = `Update missing: ${this.keys.length} levels in a feed of ${this.depth}`;
+      throw new BookError("gap", message);
+    }
+    while (this.keys.length > this.depth) this.rows.delete(this.keys.pop()!);
+    if (!this.left()) {
+      const message = `The price has moved past all ${this.requested} levels of the snapshot`;
+      throw new BookError("gap", message);
+    }
   }
 
   private position(key: number) {
@@ -99,6 +113,16 @@ class Side {
   best() {
     return this.keys[0];
   }
+
+  // The last price that is known when a view uses this many levels.
+  end(count: number) {
+    return this.keys[Math.min(count, this.depth) - 1] ?? this.edge;
+  }
+
+  // How many of the requested levels are left, as a share. A complete side never runs out.
+  left() {
+    return Number.isFinite(this.edge) ? this.keys.length / this.requested : 1;
+  }
 }
 
 // Integer decimal arithmetic only on grouped paths. Retain the finest size scale per bucket.
@@ -119,28 +143,33 @@ function format(value: bigint, places: number) {
 function* grouped(rows: Iterable<Level>, tick: string, roundUp: boolean): Generator<Level> {
   const [tickUnits, tickPlaces] = parts(tick);
   let bucket: bigint | undefined;
+  let label = "";
+  let border = 0;
   let quantity = 0n;
   let quantityPlaces = 0;
   for (const [price, size] of rows) {
-    // Align price and tick before division. Bids round down, asks round up.
-    const [priceUnits, pricePlaces] = parts(price);
-    const denominator = scale(tickUnits, pricePlaces);
-    const numerator = scale(priceUnits, tickPlaces);
-    const index = (numerator + (roundUp ? denominator - 1n : 0n)) / denominator;
-    if (bucket !== undefined && index !== bucket) {
-      yield [format(bucket * tickUnits, tickPlaces), format(quantity, quantityPlaces)];
-      quantity = 0n;
-      quantityPlaces = 0;
+    // Ordinary numbers are enough for a price inside of the group. At its border and beyond,
+    // align price and tick and divide. Bids round down, asks round up.
+    if (bucket === undefined || (Number(price) - border) * (roundUp ? -1 : 1) <= 0) {
+      const [priceUnits, pricePlaces] = parts(price);
+      const denominator = scale(tickUnits, pricePlaces);
+      const numerator = scale(priceUnits, tickPlaces);
+      const index = (numerator + (roundUp ? denominator - 1n : 0n)) / denominator;
+      if (index !== bucket) {
+        if (bucket !== undefined) yield [label, format(quantity, quantityPlaces)];
+        bucket = index;
+        label = format(index * tickUnits, tickPlaces);
+        border = Number(label);
+        quantity = 0n;
+        quantityPlaces = 0;
+      }
     }
     const [sizeUnits, sizePlaces] = parts(size);
     const places = Math.max(sizePlaces, quantityPlaces);
     quantity = scale(quantity, places - quantityPlaces) + scale(sizeUnits, places - sizePlaces);
     quantityPlaces = places;
-    bucket = index;
   }
-  if (bucket !== undefined) {
-    yield [format(bucket * tickUnits, tickPlaces), format(quantity, quantityPlaces)];
-  }
+  if (bucket !== undefined) yield [label, format(quantity, quantityPlaces)];
 }
 
 function project(
@@ -152,9 +181,12 @@ function project(
 ) {
   const raw = side.top(depth);
   const projected = tick ? grouped(raw, tick, isAsk) : raw;
+  const end = side.end(depth);
   const rows: PriceLevel[] = [];
   let total = 0;
   for (const [price, size] of projected) {
+    // This group goes on where the known levels end, so its size would be too small.
+    if ((Number(price) - end) * (isAsk ? 1 : -1) > 0) break;
     total += Number(size);
     rows.push({ price, size, total });
     if (rows.length === levels) break;
@@ -188,27 +220,32 @@ export function positive(value: number, name: string) {
 }
 
 export class Book {
-  private bids = new Side(-1);
-  private asks = new Side(1);
+  private bids: Side;
+  private asks: Side;
   private views = new Map<string, OrderBookView>();
-  constructor(
-    private depth = Infinity,
-    private feedDepth = Infinity,
-  ) {}
 
-  // Only feeds that supply checksums need a private candidate for validation.
-  copy() {
-    const book = new Book(this.depth, this.feedDepth);
-    book.bids = this.bids.copy();
-    book.asks = this.asks.copy();
-    return book;
+  // A view uses `limit` levels, the exchange maintains `depth` of them, and a snapshot had room
+  // for `requested`. If the depth is exact, the exchange never has more.
+  constructor(
+    private limit = Infinity,
+    depth = Infinity,
+    requested = Infinity,
+    isExact = false,
+  ) {
+    this.bids = new Side(-1, depth, requested, isExact);
+    this.asks = new Side(1, depth, requested, isExact);
   }
 
-  apply(frame: Frame) {
-    const reset = frame.kind === "snapshot";
-    this.views.clear();
-    this.bids.apply(frame.bids, reset, this.feedDepth);
-    this.asks.apply(frame.asks, reset, this.feedDepth);
+  apply({ kind, bids, asks }: Frame) {
+    const reset = kind === "snapshot";
+    // Heartbeats change nothing that anybody can see.
+    if (reset || bids.length || asks.length) this.views.clear();
+    this.bids.apply(bids, reset);
+    this.asks.apply(asks, reset);
+  }
+
+  left() {
+    return Math.min(this.bids.left(), this.asks.left());
   }
 
   checksum(calculate: (bids: readonly Level[], asks: readonly Level[]) => number) {
@@ -227,8 +264,8 @@ export class Book {
     // Every empty view is the same object, so nothing piles up in a book that stays empty.
     if (bestBid === undefined && bestAsk === undefined) return emptyView;
     const hasBothSides = bestBid !== undefined && bestAsk !== undefined;
-    const bids = project(this.bids, this.depth, levels, grouping, false);
-    const asks = project(this.asks, this.depth, levels, grouping, true);
+    const bids = project(this.bids, this.limit, levels, grouping, false);
+    const asks = project(this.asks, this.limit, levels, grouping, true);
     const sum = bids.total + asks.total;
     const view = {
       bids: bids.rows,

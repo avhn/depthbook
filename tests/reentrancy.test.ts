@@ -4,7 +4,7 @@ import { okx, okxChecksum } from "depthbook/okx";
 import { binance } from "depthbook/binance";
 import { coinbase } from "depthbook/coinbase";
 import { bybit } from "depthbook/bybit";
-import { adapter, clock, frame, setup } from "./helper.js";
+import { adapter, clock, frame, read, setup } from "./helper.js";
 
 function envelope(ts: unknown, initial = true) {
   return JSON.stringify({
@@ -87,7 +87,7 @@ for (const stage of ["adapter", "socket"])
     expect([ws.onopen, ws.onmessage, ws.onerror, ws.onclose]).toEqual([null, null, null, null]);
     expect(tasks.size).toBe(0);
   });
-test("checksum code sees only committed depth and cancellation sees an invalidated book", () => {
+test("checksum code sees no price that is not verified, and a closing socket sees none at all", () => {
   const ws = socket(),
     observed: unknown[] = [];
   const book = createOrderBook({
@@ -114,7 +114,7 @@ test("checksum code sees only committed depth and cancellation sees an invalidat
   ws.onmessage?.({ data: envelope("100") });
   ws.onmessage?.({ data: envelope("101", false) });
   expect(observed).toEqual([
-    ["verify", "live", "2"],
+    ["verify", "live", undefined],
     ["close", "error", null, 0],
   ]);
   expect(book.getSnapshot().status).toMatchObject({
@@ -261,6 +261,39 @@ test("a listener never gets an update from before another one closed the book", 
   }
 });
 
+test("a new status does not wait for the interval if one listener keeps it from the next", () => {
+  const { book, start, send, advance } = setup({ intervalMs: 1000 });
+  const heard: string[] = [];
+  let isLive = false;
+  book.subscribe(() => {
+    if (isLive || book.getSnapshot().status.state !== "live") return;
+    isLive = true;
+    send(frame(2));
+  });
+  book.subscribe(() => heard.push(book.getSnapshot().status.state));
+  start();
+  send(frame(1));
+  advance(16);
+  expect(heard).toEqual([]);
+  advance(16);
+  expect(heard).toEqual(["live"]);
+});
+
+test("prices that change inside a listener wait for the interval", () => {
+  const { book, start, send, advance, now } = setup({ intervalMs: 1000 });
+  const heard: number[] = [];
+  book.subscribe(() => {
+    heard.push(now());
+    if (heard.length === 1) send(frame(2));
+  });
+  start();
+  send(frame(1));
+  advance(500);
+  expect(heard).toEqual([16]);
+  advance(516);
+  expect(heard).toEqual([16, 1016]);
+});
+
 test("a book that is closed while a message is read or a retry is planned stays closed", async () => {
   // The answer to a ping would make this book live, or keep it live.
   for (const live of [false, true]) {
@@ -354,5 +387,5 @@ test("timestamps reject coercion across exchange wire formats", () => {
   expect(() =>
     c.parse(JSON.stringify({ channel: "subscriptions", timestamp: "2026", sequence_num: 0 })),
   ).toThrow();
-  expect(o.parse(envelope("123"))[0]?.ts).toBe(123);
+  expect(read(o, envelope("123"))[0]?.ts).toBe(123);
 });

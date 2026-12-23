@@ -1,14 +1,14 @@
 // Minified and gzipped size of every entry, with the internals it imports but without React.
 // Fails when one outgrows its budget or when the README says something else.
 const budgets = {
-  index: 5200,
+  index: 6000,
   binance: 1600,
   okx: 1900,
   coinbase: 1600,
   kraken: 1900,
   bybit: 1600,
   testing: 2200,
-  react: 8000,
+  react: 8900,
 };
 type Entry = keyof typeof budgets;
 

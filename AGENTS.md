@@ -8,7 +8,7 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 
 | Path                                                        | Responsible for                                                                                                               |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                              | Connections, timers, retries, events, the second connection of a quiet market                                                 |
+| `src/index.ts`                                              | Connections, timers, retries, events, second connections, new snapshots                                                       |
 | `src/book.ts`                                               | Sorted levels, grouping, views                                                                                                |
 | `src/types.ts`                                              | Public types and `BookError`                                                                                                  |
 | `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts` | One exchange each, and the checks they share                                                                                  |
@@ -22,12 +22,13 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 
 ## What must stay true
 
-1. Only a live book shows prices. When a connection fails, drop the prices first, then stop its socket, timers and request. Nothing that an old connection delivers may count. A connection takes one step at a time: messages, timers and the snapshot go through `guard`. The second connection of a quiet market shows nothing until it takes over.
-2. Sizes from an exchange are absolute, and zero deletes. Keep the original text of prices and sizes. Bids descend, asks ascend. Group with exact decimal arithmetic before cutting to `levels`, and never round a bid up or an ask down.
-3. Each exchange has its own rule. Binance's first update is checked differently from the later ones. OKX's link to the previous update holds even when its numbers fall, and its zero checksum means that there is none. Coinbase's control messages count after the snapshot. Kraken's checksum needs the original digits, so never parse and print its numbers. Bybit's numbers may skip, and each of its snapshots replaces the book.
+1. Only a live book shows prices. When a connection fails, drop the prices first, then stop its socket, timers and request. Nothing that an old connection delivers may count. A connection takes one step at a time: messages, timers and the snapshot go through `guard`. A second connection, for a quiet market or before a planned disconnect, shows nothing until it takes over, and takes over only when it is at least as new as the first.
+2. Sizes from an exchange are absolute, and zero deletes. Keep the original text of prices and sizes. Bids descend, asks ascend. Group with exact decimal arithmetic before cutting to `levels`, and never round a bid up or an ask down. A book ends where its snapshot was cut off: ignore levels beyond that, and leave out a group that reaches beyond it.
+3. Each exchange has its own rule. Binance's first update is checked differently from the later ones. OKX's link to the previous update holds even when its numbers fall, and its zero checksum means that there is none. Coinbase's control messages count after the snapshot. Kraken's checksum needs the original digits, so never parse and print its numbers. Bybit's numbers may skip, but a level too many proves a loss. On every exchange, a later snapshot replaces the book.
 4. Use the code `rejected` only for an answer that another attempt cannot change. Everything else is retried.
-5. An accepted message changes the metadata at once. `update` listeners run at most once per frame. `getSnapshot` and `getView` return the same object until something changes.
-6. The core imports neither React nor any package. Public types are readonly and contain no `any`. Imports in `src` end in `.js`. Examples import only what the package exports.
+5. Deadlines go by the time of day, because timers stand still while a computer sleeps. One timer per connection checks all of them, so a message only notes the time.
+6. An accepted message changes the metadata at once. `update` listeners run at most once per frame. `getSnapshot` and `getView` return the same object until something changes.
+7. The core imports neither React nor any package. Public types are readonly and contain no `any`. Imports in `src` end in `.js`. Examples import only what the package exports.
 
 ## Checks
 

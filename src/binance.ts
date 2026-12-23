@@ -10,15 +10,16 @@ import { array, integer, invalid, levels, object, parse, refused, reject } from 
  */
 // The second form is no extra pair. It keeps `${asset}USDT` from widening to string.
 export type BinanceSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
-/** Depth of the first snapshot and speed of the updates.
+/** Depth of every snapshot and speed of the updates.
  * @example
  * const options: BinanceOptions = { limit: 5000, speed: 1000 };
  */
 export interface BinanceOptions {
-  /** Levels per side in the snapshot, 1000 by default. Deeper levels stay unknown until they
-   * change, so levels can be missing once the price has moved beyond the snapshot. A larger
-   * limit reaches further and uses more of your request allowance. */
-  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000 | 7500 | undefined;
+  /** Levels per side in the snapshot, 1000 by default. The book ends where the snapshot does,
+   * and gets another one when half of the levels are used up. A larger limit reaches further and
+   * costs more: Binance gives 1000 levels a weight of 50, 5000 levels 250 and 7500 levels 500,
+   * and allows an address 6000 per minute. */
+  readonly limit?: 1000 | 5000 | 7500 | undefined;
   /** Milliseconds between updates, 100 by default. */
   readonly speed?: 100 | 1000 | undefined;
 }
@@ -46,12 +47,18 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
       url: `wss://data-stream.binance.vision/ws/${encodeURIComponent(pair)}${channel}`,
       // A quiet pair sends nothing at all. This question is always answered.
       ping: '{"method":"LIST_SUBSCRIPTIONS","id":1}',
+      lifetimeMs: 24 * 60 * 60 * 1000,
       snapshot: {
+        limit,
         url: `https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,
         parse(value) {
           const json = object(value);
           // An error. The codes from -1100 to -1199 blame the request, so it would fail again.
-          if ("code" in json) refused(`${String(json.code)} ${String(json.msg)}`, /^-11\d\d /);
+          // The limit behind -1003 is counted per minute.
+          if ("code" in json) {
+            const wait = json.code === -1003 ? 60000 : 0;
+            refused(`${String(json.code)} ${String(json.msg)}`, /^-11\d\d /, wait);
+          }
           return {
             kind: "snapshot",
             seq: integer(json.lastUpdateId),
@@ -67,8 +74,7 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
           if (array(message.result).includes(pair + channel)) return [];
           refused("The subscription is gone");
         }
-        // Said minutes ahead. The book reconnects when it happens.
-        if (message.e === "serverShutdown") return [];
+        if (message.e === "serverShutdown") return "closing";
         if (message.e !== "depthUpdate" || message.s !== symbol) invalid();
         const firstSeq = integer(message.U);
         const seq = integer(message.u);

@@ -11,10 +11,10 @@ export function reject(message: string): never {
 
 // An exchange also answers with errors that pass, such as rate limits. Give up only on the
 // ones that are known to be final.
-export function refused(reason: unknown, final?: RegExp): never {
+export function refused(reason: unknown, final?: RegExp, retryAfterMs = 0): never {
   const text = String(reason);
   if (final?.test(text)) reject(text);
-  throw new BookError("transport", text);
+  throw new BookError("transport", text, { retryAfterMs });
 }
 
 export function object(value: unknown): Record<string, unknown> {

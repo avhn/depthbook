@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { BookError } from "depthbook";
 import { coinbase } from "depthbook/coinbase";
 import { kraken } from "depthbook/kraken";
+import { read } from "./helper.js";
 
 const cases = {
   Coinbase: (timestamp: string) =>
-    coinbase.connect("BTC-USD").parse(
+    read(
+      coinbase.connect("BTC-USD"),
       JSON.stringify({
         channel: "l2_data",
         sequence_num: 0,
@@ -14,7 +16,8 @@ const cases = {
       }),
     )[0]?.ts,
   Kraken: (timestamp: string) =>
-    kraken.connect("BTC/USD").parse(
+    read(
+      kraken.connect("BTC/USD"),
       JSON.stringify({
         channel: "book",
         type: "snapshot",

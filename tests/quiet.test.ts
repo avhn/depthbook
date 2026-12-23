@@ -57,6 +57,25 @@ function checking() {
   return all;
 }
 
+test("a check that fails has no say in a book that is started again meanwhile", () => {
+  const { book, sockets, open, send, pass } = checking();
+  sockets[1]!.close = () => {
+    sockets[1]!.closed = true;
+    // From here on, everything belongs to the next connection.
+    book.close();
+    book.start();
+    open(2);
+    send(2, frame(1));
+    pass(60, "pong", 2);
+  };
+  sockets[1]!.onclose?.({ code: 1006 });
+  expect(book.getSnapshot().status.state).toBe("live");
+  pass(39, "pong", 2);
+  expect(sockets).toHaveLength(3);
+  pass(1, "pong", 2);
+  expect(sockets).toHaveLength(4);
+});
+
 test("a second connection takes over from a quiet one without a visible break", () => {
   const { book, open, send, sockets, states, errors } = checking();
   const before = book.getSnapshot();
@@ -92,6 +111,52 @@ for (const [side, other] of [
     pass(1);
     expect(sockets).toHaveLength(3);
   });
+
+test("a market without any orders can be checked too", () => {
+  const { book, open, send, pass, sockets } = session();
+  open(0);
+  send(0, frame(1));
+  send(0, frame(2, { bids: [["9", "0"]], asks: [["11", "0"]] }));
+  pass(100);
+  open(1);
+  send(1, frame(1, { ts: 200, bids: [], asks: [] }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+  expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, ts: 200 });
+});
+
+test("a snapshot that empties the market counts as a change", () => {
+  const { book, open, send, pass, sockets } = session();
+  open(0);
+  send(0, frame(1));
+  pass(50);
+  send(0, frame(1, { ts: 300, bids: [], asks: [] }));
+  pass(100);
+  expect(sockets).toHaveLength(2);
+  open(1);
+  // An older state, from a server that has not heard of it.
+  send(1, frame(1, { ts: 200 }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  expect(book.getView().bids).toEqual([]);
+  send(1, frame(2, { ts: 300 }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+});
+
+test("a check from a server that lags does not take prices back", () => {
+  const { book, open, send, pass, sockets } = session();
+  open(0);
+  send(0, frame(1));
+  send(0, frame(2));
+  pass(100);
+  open(1);
+  send(1, frame(1, { ts: 101 }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  // A heartbeat has a newer time, but says nothing about the levels.
+  send(1, frame(2, { ts: 500, bids: [], asks: [] }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  send(1, frame(3, { ts: 102 }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+  expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 3, ts: 102 });
+});
 
 test("a market that stays quiet is checked less and less often", () => {
   const { book, open, send, advance, sockets, states, errors } = session();
@@ -271,7 +336,6 @@ for (const [name, message] of [
   ["a closed socket", undefined],
   ["unreadable data", "{"],
   ["a gap", frame(3)],
-  ["a second snapshot in one message", [frame(1), frame(1)]],
 ] as const)
   test(`${name} ends a check without touching the book`, () => {
     const { book, open, send, sockets, errors } = checking();
@@ -310,7 +374,7 @@ test("closing or losing the book during a check ends both connections", () => {
   expect(nested.sockets[1]!.closed).toBe(true);
   expect(nested.tasks.size).toBe(0);
 
-  // So may a scheduler, here when the check after this one is planned. The second connection has
+  // So may a scheduler, here when the first connection plans to look again. The second one has
   // not been opened by then, and it never is.
   const planned = session();
   planned.open(0);
@@ -320,7 +384,7 @@ test("closing or losing the book during a check ends both connections", () => {
   const { after } = planned.scheduler;
   Object.assign(planned.scheduler, {
     after(ms: number, run: () => void) {
-      if (ms === 200) planned.book.close();
+      if (planned.now() === 100) planned.book.close();
       return after(ms, run);
     },
   });
@@ -521,22 +585,37 @@ test("a gap after a quiet start is found by the first update", async () => {
 });
 
 test("a check never goes back to a snapshot that is older than the book", async () => {
-  const { book, open, send, advance, sockets, errors } = await quietStart(9, 10);
+  const { book, open, send, pass, sockets, errors } = await quietStart(9, 10);
   send(0, listed);
   const before = book.getSnapshot();
-  for (const [index, wait] of [100, 200].entries()) {
-    for (let elapsed = 0; elapsed < wait; elapsed += 50) {
-      advance(50);
-      send(0, listed);
-    }
-    open(index + 1);
-    await Promise.resolve();
-    send(index + 1, listed);
-    if (index === 0) expect(book.getSnapshot()).toBe(before);
-  }
+  pass(100, listed);
+  open(1);
+  await Promise.resolve();
+  send(1, listed);
+  // Nothing more will come, so this one never catches up. The next check follows 200 ms later.
+  pass(100, listed);
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, true]);
+  pass(200, listed);
+  open(2);
+  expect(book.getSnapshot()).toBe(before);
+  await Promise.resolve();
+  send(2, listed);
   expect(sockets.map((socket) => socket.closed)).toEqual([true, true, false]);
   expect(book.getSnapshot()).toMatchObject({ seq: 10, updates: 2 });
   expect(errors).toEqual([]);
+});
+
+test("a check that lags may catch up with the book", async () => {
+  const { book, open, send, pass, sockets } = await quietStart(8);
+  send(0, listed);
+  pass(100, listed);
+  open(1);
+  await Promise.resolve();
+  send(1, change(9));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  send(1, change(10));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+  expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 10, updates: 4 });
 });
 
 /** A Binance book that got one update early, and receives another message during the replay. */

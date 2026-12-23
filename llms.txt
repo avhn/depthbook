@@ -20,7 +20,7 @@ feed.injectGap(); // lose one update, to see the book recover
 
 | Exchange | Adapter and import                       | Symbol     | `adapterOptions`                                                                                        |
 | -------- | ---------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
-| Binance  | `binance` from `"depthbook/binance"`     | `BTCUSDT`  | `limit`: 5, 10, 20, 50, 100, 500, 1000 (default), 5000, 7500. `speed`: 100 (default) or 1000 ms          |
+| Binance  | `binance` from `"depthbook/binance"`     | `BTCUSDT`  | `limit`: 1000 (default), 5000, 7500. `speed`: 100 (default) or 1000 ms                         |
 | OKX      | `okx` from `"depthbook/okx"`             | `BTC-USDT` | None, always 400 levels                                                                                 |
 | Coinbase | `coinbase` from `"depthbook/coinbase"`   | `BTC-USD`  | None, always the full book                                                                              |
 | Kraken   | `kraken` from `"depthbook/kraken"`       | `BTC/USD`  | `depth`: 10, 25, 100 (default), 500, 1000                                                               |
@@ -53,6 +53,7 @@ Three options work the same on every exchange:
 
 - `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null.
 - A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw.
+- A group that reaches beyond the last level of the book is left out. If a live book has no rows with `grouping` but has some without it, the step is too large for its depth.
 - `getSnapshot()` returns `{ status, version, updates, seq, ts, checksum }`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
 - Both return the same object until something changes, so they are safe for `useSyncExternalStore` and memoization.
 - `status.state` is `idle`, `connecting`, `buffering`, `snapshot`, `replaying`, `live`, `stale`, `error`, `resyncing` or `closed`. `stale`, `error` and `resyncing` carry `error`, and `resyncing` also has `attempt` and `delay`.
@@ -62,7 +63,7 @@ Three options work the same on every exchange:
 | `error.code` | Meaning                                                                    | Afterwards                      |
 | ------------ | -------------------------------------------------------------------------- | ------------------------------- |
 | `rejected`   | The exchange refuses the symbol, or the adapter refuses the options or the runtime | Stops. `start()` tries again    |
-| `gap`        | An update is missing or out of order                                       | Reconnects by itself            |
+| `gap`        | An update is missing or out of order, or the price has left the known levels (if that happens often on Binance, set `limit` to 5000) | Reconnects by itself            |
 | `checksum`   | The book does not match the exchange's checksum                            | Reconnects by itself            |
 | `transport`  | The socket, the snapshot request or the exchange failed                    | Reconnects by itself            |
 | `stale`      | Nothing usable arrived for `staleMs` (30000 by default)                    | Reconnects by itself            |
@@ -134,7 +135,7 @@ The same files are in the npm package, next to this one in `docs/`.
 - [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
 - [Architecture](https://github.com/avhn/depthbook/blob/main/docs/architecture.md): sequence rules per exchange, precision, limits
 - [Usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md): supported runtimes, versions, exchange terms
-- [Benchmarks](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md)
+- [What a book costs](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md): processor time and memory
 
 ## Optional
 

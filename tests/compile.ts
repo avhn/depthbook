@@ -3,6 +3,9 @@ import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
 
+/** The checker takes a second, but much longer when the computer is busy with something else. */
+export const patience = 60_000;
+
 /** Type check some code as if it were part of the project, and return what the checker says. */
 export async function compile(sources: readonly string[]) {
   // Ignored by Git, the formatter and the linter, but still below the project's tsconfig.

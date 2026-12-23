@@ -61,12 +61,8 @@ test("a feed with a snapshot request may not send snapshots over the socket as w
   book.close();
 });
 
-test("invalid IDs and replacement snapshots fail closed", () => {
-  for (const payload of [
-    frame(1),
-    frame(2, { seq: -1 }),
-    frame(2, { seq: Number.MAX_SAFE_INTEGER + 1 }),
-  ]) {
+test("invalid IDs fail closed", () => {
+  for (const payload of [frame(2, { seq: -1 }), frame(2, { seq: Number.MAX_SAFE_INTEGER + 1 })]) {
     const { book, start, send } = setup();
     start();
     send(frame(1));

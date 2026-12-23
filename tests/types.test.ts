@@ -19,7 +19,7 @@ test("adapter controls symbol and options inference and events narrow", () => {
   const options = {
     adapter: binance,
     symbol: "BTCUSDT",
-    adapterOptions: { limit: 500 },
+    adapterOptions: { limit: 5000 },
   } satisfies OrderBookOptions<BinanceSymbol, BinanceOptions>;
   const book = createOrderBook(options);
   expectTypeOf(book).toEqualTypeOf<OrderBook>();
@@ -76,7 +76,7 @@ test("symbols can be put together from typed parts", () => {
 
 test("markets of different exchanges fit in one list or prop", () => {
   const markets: OrderBookOptions[] = [
-    { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 100 } },
+    { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 1000 } },
     { adapter: kraken, symbol: "BTC/USD", adapterOptions: { depth: 500 } },
     { adapter: okx, symbol: "BTC-USDT" },
   ];
@@ -84,7 +84,7 @@ test("markets of different exchanges fit in one list or prop", () => {
   expectTypeOf(markets[0]!).toExtend<BookInput>();
   expectTypeOf(createOrderBook(markets[0]!)).toExtend<BookInput>();
   // An app can pass on settings that nobody has chosen, even with exactOptionalPropertyTypes.
-  const chosen: { limit?: 100 | 500; grouping?: string; staleMs?: number } = {};
+  const chosen: { limit?: 1000 | 5000; grouping?: string; staleMs?: number } = {};
   const { limit, grouping, staleMs } = chosen;
   const book = createOrderBook({
     adapter: binance,
@@ -98,11 +98,11 @@ test("markets of different exchanges fit in one list or prop", () => {
   const { ping, feedDepth, prevSeq } = described;
   const own = defineAdapter({
     name: "Own",
-    feedDepth,
     sequence: () => "apply",
     connect: () => ({
       url: "wss://feed.example.com",
       ping,
+      depth: feedDepth,
       parse: () => [{ kind: "snapshot", seq: 1, prevSeq, ts: 1, bids: [], asks: [] }],
     }),
   });

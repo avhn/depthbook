@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { BookError, createOrderBook, type Level } from "depthbook";
 import { kraken, krakenChecksum } from "depthbook/kraken";
 import { createReplay } from "depthbook/testing";
-import { clock, frame } from "./helper.js";
+import { clock, frame, read, setup } from "./helper.js";
 
 // https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2.md
 test("Kraken worked example hashes only the best 10 asks then bids, including trailing zeros", () => {
@@ -130,31 +130,50 @@ test("Kraken preserves raw tokens, counts only book messages and isolates connec
     },
   ]);
   expect(feed.parse('{"channel":"heartbeat"}')).toEqual([]);
-  expect(feed.parse(message(item, "update"))[0]?.seq).toBe(2);
-  expect(kraken.connect("BTC/USD").parse(raw)[0]?.seq).toBe(1);
+  expect(read(feed, message(item, "update"))[0]?.seq).toBe(2);
+  expect(read(kraken.connect("BTC/USD"), raw)[0]?.seq).toBe(1);
   expect(kraken.sequence(1, frame(2), true)).toBe("apply");
   expect(kraken.sequence(1, frame(3), false)).toBe("gap");
 });
 
-test("Kraken truncates once per batch at each selected depth, not after transient inserts", () => {
+test("a Kraken book has as many levels as it has subscribed to, counted after each message", () => {
   for (const depth of [10, 25, 100, 500, 1000] as const) {
-    const feed = kraken.connect("BTC/USD", { depth });
-    expect(feed.subscribe).toEqual([
+    const { book, start, send } = setup({
+      adapter: kraken,
+      symbol: "BTC/USD",
+      adapterOptions: { depth },
+    });
+    expect(kraken.connect("BTC/USD", { depth }).subscribe).toEqual([
       JSON.stringify({
         method: "subscribe",
         params: { channel: "book", symbol: ["BTC/USD"], depth, snapshot: true },
       }),
     ]);
-    const bids = Array.from({ length: depth }, (_, i) => ({ price: depth - i, qty: 1 }));
-    feed.parse(message({ ...item, bids }));
+    start();
+    const prices = Array.from({ length: depth }, (_, index) => depth - index);
+    const update = (best: number[], bids: unknown[], type = "update") => {
+      const checksum = krakenChecksum(
+        best.slice(0, 10).map((price) => [String(price), "1"]),
+        [],
+      );
+      send(message({ ...item, bids, checksum }, type));
+    };
+    const shown = () => book.getView({ levels: 2000 }).bids.map(({ price }) => Number(price));
+    update(
+      prices,
+      prices.map((price) => ({ price, qty: 1 })),
+      "snapshot",
+    );
+    // This price comes and goes within one message, so nothing drops out at the end.
     const change = (qty: number) => ({ price: depth + 1, qty });
-    const update = (changes: unknown[]) =>
-      feed.parse(message({ ...item, bids: changes }, "update"))[0]?.bids;
-    expect(update([change(1), change(0)])).toHaveLength(2);
-    expect(update([change(2)])).toEqual([
-      [String(depth + 1), "2"],
-      ["1", "0"],
-    ]);
+    update(prices, [change(1), change(0)]);
+    expect(shown()).toEqual(prices);
+    // Now one does, and Kraken does not say so.
+    const longer = [depth + 1, ...prices];
+    update(longer, [change(1)]);
+    expect(shown()).toEqual(longer.slice(0, depth));
+    expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, checksum: "verified" });
+    book.close();
   }
 });
 
@@ -187,5 +206,5 @@ test("Kraken rejects malformed data before advancing its local counter", () => {
     ].map((row) => message({ ...item, asks: [row] })),
   ])
     expect(() => feed.parse(text)).toThrow(BookError);
-  expect(feed.parse(message())[0]?.seq).toBe(1);
+  expect(read(feed, message())[0]?.seq).toBe(1);
 });

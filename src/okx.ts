@@ -55,7 +55,6 @@ function parseFrame(row: unknown, kind: "snapshot" | "delta") {
  */
 export const okx = defineAdapter<OkxSymbol>({
   name: "OKX",
-  feedDepth: 400,
   checksum: okxChecksum,
   sequence(previous, delta) {
     // Maintenance can lower the sequence. The predecessor link is authoritative.
@@ -69,10 +68,13 @@ export const okx = defineAdapter<OkxSymbol>({
       url: "wss://ws.okx.com/ws/v5/public",
       subscribe: [JSON.stringify({ op: "subscribe", args: [subscription] })],
       ping: "ping",
+      depth: 400,
       parse(text) {
         if (text === "pong") return [];
         const message = parse(text);
-        if (message.event === "subscribe" || message.event === "notice") return [];
+        if (message.event === "subscribe") return [];
+        // 64008 comes a minute before OKX restarts this server. Other notices are news.
+        if (message.event === "notice") return message.code === "64008" ? "closing" : [];
         if (message.event === "error") {
           // 60018 means that the instrument does not exist.
           refused(`${String(message.code)} ${String(message.msg)}`, /^60018 /);

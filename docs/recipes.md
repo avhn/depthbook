@@ -131,7 +131,7 @@ function Ladder({ book }: { book: OrderBook }) {
 
 ## Show many markets at once
 
-Every market is a connection of its own, so ask for few levels where the exchange lets you choose. The selector rounds the midpoint, and a row renders again only when that text changes.
+Every market is a connection of its own, so ask for few levels where the exchange lets you choose. With dozens of markets, open a few per second, because [the exchanges limit that](usage-policy.md#exchanges). The selector rounds the midpoint, and a row renders again only when that text changes.
 
 [examples/recipes/tickers.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/tickers.tsx)
 

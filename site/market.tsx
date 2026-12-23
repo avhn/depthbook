@@ -149,12 +149,17 @@ function SymbolInput({
   );
 }
 
-const selectMagnitude = ({ mid }: OrderBookView) => mid && Math.floor(Math.log10(mid));
-
-/** Round price steps. The largest is between a thousandth and a hundredth of the price. */
-function steps(magnitude: number) {
-  const places = Math.max(0, 4 - magnitude);
-  return [1, 5, 10, 50, 100].map((step) => (step * 10 ** (magnitude - 4)).toFixed(places));
+/** Round price steps that fill at least five rows, as one text because a selected value has to stay
+ * the same. A book with few levels reaches only a little way from its midpoint. */
+function selectSteps({ mid, bids, asks }: OrderBookView) {
+  if (mid === null) return "";
+  const reach = Math.min(mid - Number(bids.at(-1)?.price), Number(asks.at(-1)?.price) - mid);
+  const magnitude = Math.floor(Math.log10(mid)) - 4;
+  return [1, 5, 10, 50, 100]
+    .map((step) => step * 10 ** magnitude)
+    .filter((step) => step * 5 <= reach)
+    .map((step) => step.toFixed(Math.max(0, -magnitude)))
+    .join(" ");
 }
 
 function Grouping({
@@ -166,14 +171,14 @@ function Grouping({
   value: string | undefined;
   onChange: (value: string | undefined) => void;
 }) {
-  const magnitude = useOrderBook(book, {}, selectMagnitude);
-  // Keep the steps while the book has no prices, and when the price gets another digit.
-  const [first, setFirst] = useState<number | null>(null);
-  if (first === null && magnitude !== null) setFirst(magnitude);
+  const steps = useOrderBook(book, { levels: 500 }, selectSteps);
+  // Keep the first ones, so an option does not vanish while somebody chooses.
+  const [first, setFirst] = useState("");
+  if (!first && steps) setFirst(steps);
   return (
     <select value={value ?? ""} onChange={(event) => onChange(event.target.value || undefined)}>
       <option value="">None</option>
-      {first !== null && steps(first).map((step) => <option key={step}>{step}</option>)}
+      {first && first.split(" ").map((step) => <option key={step}>{step}</option>)}
     </select>
   );
 }

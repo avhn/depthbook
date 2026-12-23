@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { BookError, createOrderBook } from "depthbook";
 import { bybit } from "depthbook/bybit";
 import { createReplay } from "depthbook/testing";
-import { clock, frame } from "./helper.js";
+import { clock, frame, read } from "./helper.js";
 
 for (const [asset, seq, bid, ask] of [
   ["BTC", 56026423, "47191.8", "47191.9"],
@@ -36,6 +36,32 @@ for (const [asset, seq, bid, ask] of [
     book.close();
   });
 }
+
+test("a level too many gives a lost Bybit message away", async () => {
+  const { messages } = (await Bun.file(`${import.meta.dir}/fixtures/bybit-BTC.json`).json()) as {
+    messages: unknown[];
+  };
+  function replayed(lost?: number) {
+    const replay = createReplay();
+    const book = createOrderBook({
+      adapter: bybit,
+      symbol: "BTCUSDT",
+      transport: replay.transport,
+      scheduler: clock().scheduler,
+    });
+    book.start();
+    replay.open();
+    messages.filter((_, index) => index !== lost).forEach(replay.send);
+    const { status } = book.getSnapshot();
+    const view = book.getView({ levels: 50 });
+    book.close();
+    return "error" in status ? status.error.message : view;
+  }
+  const missing = "Bybit BTCUSDT: Update missing: 51 levels in a feed of 50";
+  // Nothing comes after the last one that could show the loss.
+  for (const lost of [2, 3]) expect(replayed(lost)).toBe(missing);
+  expect(replayed()).toMatchObject({ bids: { length: 50 } });
+});
 
 const data = { s: "BTCUSDT", u: 10, seq: 9981, b: [["10.00", "2.100"]], a: [["11", "1"]] } as const;
 function message(type = "snapshot", fields: object = {}, depth = 50) {
@@ -139,11 +165,9 @@ test("Bybit level 1 repeats and replaces snapshots even at the same update ID", 
   expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, updates: 3 });
   expect(book.getView().bids.map((row) => row.price)).toEqual(["6"]);
   expect(book.getView().asks.map((row) => row.price)).toEqual(["7"]);
+  // This topic has no changes, so one that comes anyway cannot be trusted.
   send(message("delta", { u: 13 }, 1));
-  expect(book.getSnapshot().status).toMatchObject({
-    state: "resyncing",
-    error: { code: "invalid" },
-  });
+  expect(book.getSnapshot().status).toMatchObject({ error: { code: "invalid" } });
   book.close();
 });
 
@@ -157,12 +181,7 @@ test("Bybit rejects malformed IDs, timestamps, levels and routes before changing
     "invalid topic",
   );
   for (const value of ["", " ", "-1", "+1", "1.0", "1e3", "0x10", -1, 1.5, 2 ** 53, null, true]) {
-    for (const payload of [
-      message("snapshot", { u: value }),
-      message("snapshot", { seq: value }),
-      { ...message(), ts: value },
-      { ...message(), cts: value },
-    ])
+    for (const payload of [message("snapshot", { u: value }), { ...message(), ts: value }])
       expect(() => feed.parse(JSON.stringify(payload))).toThrow(BookError);
   }
   for (const payload of [
@@ -173,17 +192,21 @@ test("Bybit rejects malformed IDs, timestamps, levels and routes before changing
     message("snapshot", { u: 0 }),
     message("delta", { u: 1 }),
     message("snapshot", { b: null }),
-    ...[
-      ["", "1"],
-      ["0", "2"],
-      ["1", "-1"],
-      ["1", "1e2"],
-      [1, "2"],
-      ["1"],
-      ["1", "2", "3"],
-      null,
-    ].map((row) => message("snapshot", { a: [row] })),
+    ...[[1, "2"], ["1"], null].map((row) => message("snapshot", { a: [row] })),
   ])
     expect(() => feed.parse(JSON.stringify(payload))).toThrow(BookError);
-  expect(feed.parse(JSON.stringify(message()))[0]?.kind).toBe("snapshot");
+  // The book reads the numbers.
+  for (const row of [
+    ["", "1"],
+    ["0", "2"],
+    ["1", "-1"],
+    ["1", "1e2"],
+  ]) {
+    const { book, send } = session();
+    send(message("delta", { u: 11, b: [], a: [row] }));
+    expect(book.getSnapshot().status).toMatchObject({ error: { code: "invalid" } });
+    expect(book.getView().bids).toEqual([]);
+    book.close();
+  }
+  expect(read(feed, JSON.stringify(message()))[0]?.kind).toBe("snapshot");
 });

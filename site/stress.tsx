@@ -6,6 +6,7 @@ import { Depth } from "./market.js";
 
 /** Tells listeners about every single update, for comparison. */
 const immediate: Scheduler = {
+  now: Date.now,
   random: Math.random,
   after(milliseconds, run) {
     const timer = setTimeout(run, milliseconds);

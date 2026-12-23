@@ -56,6 +56,7 @@ async function record(name: string, feed: Feed) {
     try {
       const text = String(event.data);
       const frames = feed.parse(text);
+      if (frames === "closing") return;
       // Kraken checksums include trailing zeros from JSON number tokens. Never reserialize.
       if (name.startsWith("kraken-")) {
         if (frames.length) messages.push(text);
@@ -86,7 +87,7 @@ async function record(name: string, feed: Feed) {
   }
 }
 for (const base of ["BTC", "ETH"] as const) {
-  await record(`binance-${base}`, binance.connect(`${base}USDT`, { limit: 20 }));
+  await record(`binance-${base}`, binance.connect(`${base}USDT`, { limit: 100 } as object));
   await record(`okx-${base}`, okx.connect(`${base}-USDT`));
   await record(`coinbase-${base}`, coinbase.connect(`${base}-USD`));
   await record(`kraken-${base}`, kraken.connect(`${base}/USD`, { depth: 10 }));

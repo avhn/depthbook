@@ -1,5 +1,5 @@
-import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, parse, refused, reject, string } from "./wire.js";
+import { defineAdapter } from "./index.js";
+import { integer, invalid, levels, object, parse, refused, reject } from "./wire.js";
 
 /** Uppercase spot pair with no separator. A pair that does not exist fails as `rejected`.
  * @example
@@ -23,40 +23,10 @@ function unsigned(value: unknown) {
   return result;
 }
 
-function decimal(value: unknown) {
-  const raw = string(value);
-  if (raw.length > 100 || !/^\d+(?:\.\d+)?$/.test(raw)) invalid("Invalid decimal level");
-  return raw;
-}
-
-// The engine accepts one initial snapshot. Encode later snapshots as one absolute
-// delta, deleting the entire previous side before installing the new rows.
-function parseSide(
-  value: unknown,
-  previous: Map<number, string>,
-  snapshot: boolean,
-  depth: number,
-) {
-  const prices = snapshot ? new Map<number, string>() : new Map(previous);
-  const rows: Level[] = snapshot ? Array.from(previous.values(), (price) => [price, "0"]) : [];
-  for (const row of array(value)) {
-    const pair = array(row);
-    if (pair.length !== 2) invalid();
-    const price = decimal(pair[0]);
-    const size = decimal(pair[1]);
-    const key = Number(price);
-    if (!key) invalid();
-    if (Number(size)) prices.set(key, price);
-    else prices.delete(key);
-    rows.push([price, size]);
-  }
-  if (prices.size > depth) invalid(`Expected at most ${depth} levels per side`);
-  return { prices, rows };
-}
-
 /** Bybit spot v5 `orderbook` channel. Update numbers have to grow, but Bybit does not promise
- * that they grow by one, so a lost message can go unnoticed. A new snapshot replaces the book,
- * for example after Bybit restarts.
+ * that they grow by one. A lost message shows when it leaves a level too many. If it only changed
+ * sizes, it goes unnoticed until those change again. A new snapshot replaces the book, for example
+ * after Bybit restarts.
  * @example
  * const book = createOrderBook({
  *   adapter: bybit,
@@ -66,10 +36,8 @@ function parseSide(
  */
 export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
   name: "Bybit",
-  feedDepth: 1000,
-  sequence(previous, { seq, prevSeq }) {
-    // A replacement snapshot has no predecessor, even if its ID repeats or falls.
-    if (prevSeq === -1 || seq > previous) return "apply";
+  sequence(previous, { seq }) {
+    if (seq > previous) return "apply";
     return seq === previous ? "drop" : "gap";
   },
   connect(symbol, { depth = 50 } = {}) {
@@ -78,11 +46,11 @@ export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
       reject(`Depth must be 1, 50, 200 or 1000, got ${String(depth)}`);
     }
     const topic = `orderbook.${depth}.${symbol}`;
-    let bidPrices = new Map<number, string>();
-    let askPrices = new Map<number, string>();
-    let previousId = 0;
     return {
       url: "wss://stream.bybit.com/v5/public/spot",
+      depth,
+      // Bybit says when a level falls out, unlike others.
+      surplus: "gap",
       subscribe: [JSON.stringify({ op: "subscribe", args: [topic] })],
       ping: JSON.stringify({ op: "ping" }),
       parse(text) {
@@ -94,31 +62,18 @@ export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
         if (message.topic !== topic) invalid();
         if (message.type !== "snapshot" && message.type !== "delta") invalid();
         const data = object(message.data);
-        const snapshot = message.type === "snapshot";
-        if (data.s !== symbol || (depth === 1 && !snapshot)) invalid();
+        // The best prices alone come as a snapshot every time.
+        if (data.s !== symbol || (depth === 1 && message.type === "delta")) invalid();
         const seq = unsigned(data.u);
-        const ts = unsigned(message.ts);
-        if (!seq || (seq === 1 && !snapshot)) invalid();
-        unsigned(data.seq); // Cross sequence compares depths, not successive messages.
-        if (message.cts !== undefined) unsigned(message.cts);
-
-        const bids = parseSide(data.b, bidPrices, snapshot, depth);
-        const asks = parseSide(data.a, askPrices, snapshot, depth);
-        const replace = snapshot && previousId !== 0;
-        // Duplicates and regressions must not affect the next replacement snapshot.
-        if (snapshot || (previousId !== 0 && seq > previousId)) {
-          bidPrices = bids.prices;
-          askPrices = asks.prices;
-          previousId = seq;
-        }
+        // After a restart Bybit counts from 1 again and starts with a snapshot.
+        if (!seq || (seq === 1 && message.type === "delta")) invalid();
         return [
           {
-            kind: snapshot && !replace ? "snapshot" : "delta",
+            kind: message.type,
             seq,
-            ...(replace ? { prevSeq: -1 } : {}),
-            ts,
-            bids: bids.rows,
-            asks: asks.rows,
+            ts: unsigned(message.ts),
+            bids: levels(data.b),
+            asks: levels(data.a),
           },
         ];
       },

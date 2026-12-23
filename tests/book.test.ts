@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { Book } from "../src/book.js";
-import { frame, setup } from "./helper.js";
+import type { Level } from "depthbook";
+import { adapter, frame, setup } from "./helper.js";
 
 test("orders both sides, replaces quantities, removes zero and promotes reserved depth", () => {
   const { book, start, send } = setup({ depthLimit: 2 });
@@ -68,6 +69,35 @@ test("non-power-of-ten ticks, exact boundaries, exact decimal sums, top N after 
   expect(data.view({ grouping: "1" }).bids[0]?.price).toBe("0");
   expect(data.view().asks[0]?.size).toBe("0.10");
 });
+test("a price that a number cannot tell from the border of a group stays on its side", () => {
+  const data = new Book();
+  data.apply(
+    frame(1, {
+      bids: [
+        ["900.5", "1"],
+        ["899.99999999999999999", "1"],
+      ],
+      asks: [
+        ["900.6", "1"],
+        ["901.00000000000000001", "1"],
+      ],
+    }),
+  );
+  const { bids, asks } = data.view({ grouping: "1" });
+  expect(bids.map((row) => row.price)).toEqual(["900", "899"]);
+  expect(asks.map((row) => row.price)).toEqual(["901", "902"]);
+});
+test("a message without levels does not make anybody render again", () => {
+  const { book, start, send } = setup();
+  start();
+  send(frame(1));
+  const view = book.getView();
+  send(frame(2, { bids: [], asks: [] }));
+  expect(book.getSnapshot().seq).toBe(2);
+  expect(book.getView()).toBe(view);
+  send(frame(3, { bids: [], asks: [["12", "1"]] }));
+  expect(book.getView()).not.toBe(view);
+});
 test("feed depth truncates after a batch and snapshot replaces old levels", () => {
   const data = new Book(Infinity, 2);
   data.apply(
@@ -125,4 +155,17 @@ test("rejects unsafe decimal collisions, malformed sizes and invalid projections
     error: { code: "invalid" },
   });
   expect(book.getView().bids).toEqual([]);
+});
+
+test("an adapter can still name its depth in the old place", () => {
+  for (const [depth, levels] of [
+    [undefined, 2],
+    [1, 1],
+  ] as const) {
+    const old = { ...adapter, feedDepth: 2, connect: () => ({ ...adapter.connect("X"), depth }) };
+    const { book, start, send } = setup({ adapter: old });
+    start();
+    send(frame(1, { bids: ["9", "8", "7"].map((price): Level => [price, "1"]) }));
+    expect(book.getView().bids).toHaveLength(levels);
+  }
 });
