@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0
+
+The depth chart now shows prices and totals, and `groupingSteps` finds useful steps for the `grouping` of a market.
+
+### New
+
+- **`DepthChart` can be read.** Below the curve are the midpoint and the price at each end. Above it are the midpoint, the spread and the largest total. Point at a price, and this line shows the last level up to there: its price, the total and the distance from the midpoint. A click, a tap or the arrow keys choose a place that stays until something else gets the focus. The numbers follow the market, and are gone while the book has no prices.
+- `range` sets how far the chart goes. `range={0.01}` is one percent to each side.
+- The chart takes `formatPrice`, `formatSize`, `labels`, `className` and `style`, as the ladder does, and `{...createLadderFormat(view)}` fits both.
+- **`groupingSteps(view)`** returns steps for `grouping`, for example `["0.5", "1", "5"]`. A [recipe](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#choose-the-grouping) makes a menu of them.
+
+### Changed
+
+- The chart ends where the shorter side ends. Before, it went as far as the longer side and continued the shorter one as a flat line.
+- `height` includes the two lines of text, so the curve is about 42 pixels lower than before. Add them if you want it back. Below a `height` of 120 there is only the curve, without text and without reading.
+- From a `height` of 120, the tab key stops at the chart, because the arrow keys read it.
+- With the stylesheet, the colors of the chart follow the `color-scheme` of the page, like those of the ladder since 0.6.0. On a dark page that declares none, set `color-scheme: dark`, or the text is dark as well.
+- The chart is an SVG and no longer a canvas. In your tests, `getByRole("img")` still finds it. Its description now starts with `Market depth: Bids 812.4, Asks 640.2` and does not count the levels. A replacement for `getContext` is no longer needed.
+- The core grew from 6.6 to 6.8 kB, but not for an app that does not import `groupingSteps`. `depthbook/react` with everything in it grew from 10.1 to 11.5 kB (minified, gzip).
+
 ## 0.6.0
 
 A ladder with prices that people can select. It can also stack the asks above the bids, show your words instead of the English ones, and follow the dark mode of your page.
