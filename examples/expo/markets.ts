@@ -1,4 +1,4 @@
-import { createOrderBook, type OrderBookOptions } from "depthbook";
+import type { OrderBookOptions } from "depthbook";
 import { binance } from "depthbook/binance";
 import { bybit } from "depthbook/bybit";
 import { coinbase } from "depthbook/coinbase";
@@ -9,12 +9,8 @@ function market<S extends string, O extends object>(
   options: OrderBookOptions<S, O>,
   name = options.adapter.name,
 ) {
-  return {
-    name,
-    symbol: options.symbol,
-    // Limit list refreshes, not incoming frames.
-    create: () => createOrderBook({ ...options, intervalMs: 100 }),
-  };
+  // Limit list refreshes, not incoming frames.
+  return { name, options: { ...options, intervalMs: 100 } };
 }
 
 export const markets = [

@@ -1,5 +1,6 @@
 import {
   BookError,
+  type BookSnapshot,
   type Frame,
   type Level,
   type OrderBookView,
@@ -161,6 +162,24 @@ function project(
   return { rows, total };
 }
 
+/** Metadata of a book that is out of sync. */
+export const unsynced = { seq: null, ts: null, checksum: "unavailable" } as const;
+/** A book before it starts. A server renders this, whatever the book has received by then. */
+export const idle: BookSnapshot = {
+  version: 0,
+  status: { state: "idle" },
+  updates: 0,
+  ...unsynced,
+};
+const emptyView: OrderBookView = {
+  bids: [],
+  asks: [],
+  maxTotal: 0,
+  mid: null,
+  spread: null,
+  imbalance: 0,
+};
+
 export function positive(value: number, name: string) {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new RangeError(`${name} must be a positive integer, got ${value}`);
@@ -205,6 +224,8 @@ export class Book {
 
     const bestBid = this.bids.best();
     const bestAsk = this.asks.best();
+    // Every empty view is the same object, so nothing piles up in a book that stays empty.
+    if (bestBid === undefined && bestAsk === undefined) return emptyView;
     const hasBothSides = bestBid !== undefined && bestAsk !== undefined;
     const bids = project(this.bids, this.depth, levels, grouping, false);
     const asks = project(this.asks, this.depth, levels, grouping, true);

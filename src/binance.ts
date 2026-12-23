@@ -18,9 +18,9 @@ export interface BinanceOptions {
   /** Levels per side in the snapshot, 1000 by default. Deeper levels stay unknown until they
    * change, so levels can be missing once the price has moved beyond the snapshot. A larger
    * limit reaches further and uses more of your request allowance. */
-  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000 | 7500;
+  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000 | 7500 | undefined;
   /** Milliseconds between updates, 100 by default. */
-  readonly speed?: 100 | 1000;
+  readonly speed?: 100 | 1000 | undefined;
 }
 /** Binance spot, as a REST snapshot plus a stream of changes. The first change has to reach
  * the snapshot, and every later one has to start exactly one after the previous one ended.

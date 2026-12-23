@@ -33,6 +33,6 @@ The offline tests check the mock lifecycle and DOM-free React entry. A Metro exp
 
 ## Compatibility
 
-[The screen](index.tsx) uses React Native 0.88.1. `useOrderBook` selects sync status and `useOrderBookLadder` supplies best-first rows for two native `FlatList` views. Both borrow the same book. The screen closes it on a market change, when the app leaves the foreground and on unmount. The lists use only the row data, not `getRowProps`, the browser components or the CSS.
+[The screen](index.tsx) uses React Native 0.88.1. `useOrderBookConnection` opens the market, and closes it on a change and on unmount. `useOrderBookLadder` reads best-first rows from that book for two native `FlatList` views, and `useOrderBookStatus` its status. The screen also closes the book while the app is in the background. The lists use only the row data, not `getRowProps`, the browser components or the CSS.
 
 Kraken needs the original JSON numbers, including trailing zeros, for its checksum. [React Native 0.88.1 pins Hermes 260318099.0.5](https://github.com/facebook/react-native/blob/v0.88.1/packages/react-native/sdks/hermes-engine/version.properties). [That parser](https://github.com/facebook/hermes/blob/9a115f15785851f4ff2747ebb090ddd066fc8ad2/lib/VM/JSLib/RuntimeJSONParse.cpp#L648-L654) calls the `JSON.parse` reviver with only the key and value, without `context.source`. This example omits Kraken rather than reconstructing decimal text from rounded numbers.

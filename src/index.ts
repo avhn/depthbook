@@ -1,4 +1,4 @@
-import { Book, positive } from "./book.js";
+import { Book, idle, positive, unsynced } from "./book.js";
 import {
   BookError,
   type Adapter,
@@ -83,7 +83,10 @@ function createNotifications(
     update: new Set(),
     resync: new Set(),
   };
-  let isUpdatePending = false;
+  // The update that listeners have not heard about yet, and the interval it waits for.
+  let pending: { cancel?: Cancel; needsFrame?: boolean } | undefined;
+  let isFramePending = false;
+  let heard: BookSnapshot | undefined;
 
   // Returns false when nobody is listening.
   function emit<K extends keyof BookEvents>(key: K, payload: BookEvents[K]) {
@@ -103,18 +106,42 @@ function createNotifications(
     return current.length > 0;
   }
 
+  // Coalesce renders, not transitions. Listeners get the latest snapshot, however many there were.
   function flushUpdate() {
-    isUpdatePending = false;
-    emit("update", read());
+    if (!pending) return;
+    const { cancel } = pending;
+    const snapshot = read();
+    heard = snapshot;
+    pending = undefined;
+    // This can change the book. Then listeners hear about that instead.
+    cancel?.();
+    emit("update", snapshot);
+  }
+
+  function schedule(status?: SyncStatus) {
+    // An earlier frame can come between a change and this, while a connection stops.
+    if (read() === heard) return;
+    const isNew = !pending;
+    const update = (pending ??= {});
+    if (isNew && intervalMs !== undefined) {
+      update.cancel = scheduler.after(intervalMs, flushUpdate);
+    }
+    // The scheduler can change the book, and then everybody has heard already.
+    if (update !== pending) return update.cancel?.();
+    // Prices can wait for the interval, but not a status that takes them away. A hidden tab has no
+    // frames, so the interval still counts there.
+    if (status || intervalMs === undefined) update.needsFrame = true;
+    if (!update.needsFrame || isFramePending) return;
+    isFramePending = true;
+    scheduler.frame(() => {
+      isFramePending = false;
+      // The interval may have been faster. Then the next prices wait for their own.
+      if (pending?.needsFrame) flushUpdate();
+    });
   }
 
   function notify(status?: SyncStatus) {
-    // Coalesce renders, not transitions. The queued callback reads the latest snapshot.
-    if (!isUpdatePending) {
-      isUpdatePending = true;
-      if (intervalMs === undefined) scheduler.frame(flushUpdate);
-      else scheduler.after(intervalMs, flushUpdate);
-    }
+    schedule(status);
     if (status) emit("status", status);
   }
 
@@ -157,8 +184,6 @@ function decode<T>(data: unknown, parse: () => T): T {
   }
 }
 
-const empty = { seq: null, ts: null, checksum: "unavailable" } as const;
-
 interface Connection {
   book: Book;
   live: boolean;
@@ -196,9 +221,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
   if (adapter.feedDepth !== undefined) positive(adapter.feedDepth, "feedDepth");
 
   const market = `${adapter.name} ${symbol}`;
-  // Keep unbridged or partially replayed data out of render paths, even for synchronous readers.
-  const emptyBook = new Book();
-  let state: BookSnapshot = { version: 0, status: { state: "idle" }, updates: 0, ...empty };
+  let state = idle;
   const { emit, notify, on, off } = createNotifications(market, () => state, scheduler, intervalMs);
   // Readers see the active connection. A spare one synchronizes out of sight to check it.
   let active: Connection | undefined;
@@ -209,6 +232,9 @@ export function createOrderBook<S extends string, O extends object = Record<stri
   let running = false;
   let checkMs = staleMs;
   let failedChecks = 0;
+  // Keep unbridged or partially replayed data out of render paths, even for synchronous readers.
+  // Outside of this function it would end up in the bundle of every adapter.
+  const emptyBook = new Book();
 
   // One step at a time. A callback can make a socket deliver the next message early, and that has
   // to wait until the current one has been judged as a whole. Closing and failing never wait.
@@ -248,7 +274,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     active = undefined;
     spare = undefined;
     cancelRetry = undefined;
-    publish({ ...empty, status }, ...finished);
+    publish({ ...unsynced, status }, ...finished);
   }
 
   function scheduleRetry(error: BookError, retryGeneration: number) {
@@ -278,7 +304,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     const self: Connection = {
       book: new Book(depthLimit, adapter.feedDepth),
       live: false,
-      latest: empty,
+      latest: unsynced,
       updates: 0,
       stop() {
         cancelSilence?.();
@@ -296,8 +322,9 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     }
 
     function fail(cause: unknown) {
+      if (!isCurrent()) return;
       const error = connectionError(market, cause);
-      // Look after that, because reading what was thrown can run code that closes the book.
+      // Look again, because reading what was thrown can run code that closes the book.
       if (!isCurrent()) return;
       const refused = error.code === "rejected";
       if (self === spare && !refused && ++failedChecks < 3) {
@@ -540,8 +567,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
       generation++;
       active = self;
     }
-    enter("connecting");
-    guard(() => {
+    function openSocket() {
       const feed = adapter.connect(symbol, adapterOptions);
       if (!isCurrent()) return;
       const socket = (transport.socket ?? open)(feed.url);
@@ -559,6 +585,17 @@ export function createOrderBook<S extends string, O extends object = Record<stri
       };
       socket.onopen = () => guard(() => subscribe(feed, socket));
       socket.onmessage = ({ data }) => guard(() => receive(feed, data));
+    }
+
+    enter("connecting");
+    takeTurn(() => {
+      try {
+        if (isCurrent()) openSocket();
+      } catch (error) {
+        // Say so after start() has returned. Whoever adds a listener next still hears about it,
+        // like the effect of a component whose hook has started the book.
+        queueMicrotask(() => fail(error));
+      }
     });
   }
 

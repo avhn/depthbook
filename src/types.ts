@@ -14,19 +14,20 @@ export interface OrderBookOptions<S extends string = string, O extends object = 
   /** Market in the exchange's own spelling: `BTCUSDT`, `BTC-USDT` or `BTC/USD`. */
   readonly symbol: NoInfer<S>;
   /** Settings of this exchange, such as snapshot depth. */
-  readonly adapterOptions?: NoInfer<O>;
+  readonly adapterOptions?: NoInfer<O> | undefined;
   /** Raw levels per side that a view may use, counted before grouping. All by default. */
-  readonly depthLimit?: number;
+  readonly depthLimit?: number | undefined;
   /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
-  readonly staleMs?: number;
-  /** Fixed delay between notifications in milliseconds. One per display frame by default. */
-  readonly intervalMs?: number;
+  readonly staleMs?: number | undefined;
+  /** Fixed delay between notifications in milliseconds. One per display frame by default. A new
+   * status does not wait for it. */
+  readonly intervalMs?: number | undefined;
   /** Replacement for the network, for tests and proxies. */
-  readonly transport?: Transport;
+  readonly transport?: Transport | undefined;
   /** Replacement for timers and randomness, for tests. */
-  readonly scheduler?: Scheduler;
+  readonly scheduler?: Scheduler | undefined;
 }
 /** One market's order book. You own the connection: `start` opens it and `close` ends it,
  * whether or not anything listens. The methods do not use `this`, so you can pass them around.
@@ -38,7 +39,9 @@ export interface OrderBookOptions<S extends string = string, O extends object = 
  * book.close();
  */
 export interface OrderBook {
-  /** Connect, and stay in sync until `close`. Does nothing while the book is running. */
+  /** Connect, and stay in sync until `close`. Does nothing while the book is running. If the
+   * connection fails, the error arrives after this has returned, so listeners that you add next
+   * still hear it. */
   readonly start: () => void;
   /** Disconnect and clear the book. `start` opens it again. */
   readonly close: () => void;
@@ -66,10 +69,10 @@ export interface OrderBook {
  */
 export interface ViewOptions {
   /** Rows per side, counted after grouping. A positive integer, 20 by default. */
-  readonly levels?: number;
+  readonly levels?: number | undefined;
   /** Price step as decimal text, such as `"0.5"`. Bids round down and asks round up, so a
    * grouped price is never better than the real one. Ungrouped by default. */
-  readonly grouping?: string;
+  readonly grouping?: string | undefined;
 }
 /** Both sides of the book, best price first. Empty unless the book is live.
  * @example
@@ -229,9 +232,9 @@ export interface Adapter<S extends string = string, O extends object = object> {
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
    * compared with the `checksum` of a frame. */
-  readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
+  readonly checksum?: ((bids: readonly Level[], asks: readonly Level[]) => number) | undefined;
   /** Levels per side the exchange maintains. Deeper ones are dropped after each update. */
-  readonly feedDepth?: number;
+  readonly feedDepth?: number | undefined;
 }
 /** The protocol of one connection. `connect` returns a new one every time, so it can hold state.
  * @example
@@ -242,12 +245,12 @@ export interface Feed {
   /** WebSocket address. */
   readonly url: string;
   /** Text messages to send once the socket is open. */
-  readonly subscribe?: readonly string[];
+  readonly subscribe?: readonly string[] | undefined;
   /** Text to send every 15 seconds while the book is live, or every half `staleMs` if that is
    * shorter. The wait begins with the first message after the last ping, so a ping that is
    * followed by silence is not repeated. It is also sent once after a REST snapshot that no update has joined
    * yet, so that a quiet market does not have to wait for a change. */
-  readonly ping?: string;
+  readonly ping?: string | undefined;
   /** Turn one message into frames. Return an empty array for heartbeats, pongs and
    * acknowledgements: they show that the exchange still answers. Throw a `BookError` with
    * the code `rejected` when it refuses the symbol for good. */
@@ -255,7 +258,8 @@ export interface Feed {
   /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
    * when an update joins the snapshot, or when a message without frames shows that none was
    * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
-  readonly snapshot?: { readonly url: string; readonly parse: (json: unknown) => Frame };
+  readonly snapshot?:
+    { readonly url: string; readonly parse: (json: unknown) => Frame } | undefined;
 }
 /** One exchange message in the engine's terms. Sizes are absolute, not differences.
  * @example
@@ -273,9 +277,9 @@ export interface Frame {
   /** Sequence after this frame, a nonnegative safe integer. */
   readonly seq: number;
   /** Sequence this frame follows, for exchanges that link updates. */
-  readonly prevSeq?: number;
+  readonly prevSeq?: number | undefined;
   /** First sequence of a range, for exchanges that batch updates. */
-  readonly firstSeq?: number;
+  readonly firstSeq?: number | undefined;
   /** Exchange time in Unix milliseconds, or `Date.now()` if the exchange sends none. */
   readonly ts: number;
   /** Changed bids, in wire order. */
@@ -283,7 +287,7 @@ export interface Frame {
   /** Changed asks, in wire order. */
   readonly asks: readonly Level[];
   /** Checksum of the book after this frame. Leave it out when the exchange sends none. */
-  readonly checksum?: number;
+  readonly checksum?: number | undefined;
 }
 /** One price level as the exchange wrote it: price and absolute size in decimal text. A size of
  * zero removes the level.
@@ -309,10 +313,10 @@ export type Sequence = (previous: number, delta: Frame, first: boolean) => "appl
 export interface Transport {
   /** Open a socket for a feed URL. Return it before calling any of its handlers. A book that
    * checks itself opens a second one while the first is still in use. */
-  readonly socket?: (url: string) => Socket;
+  readonly socket?: ((url: string) => Socket) | undefined;
   /** Load a REST snapshot and return its decoded JSON. If the exchange answers with an error,
    * return that as well: the Binance adapter knows which ones are final. */
-  readonly fetch?: (url: string, signal: AbortSignal) => Promise<unknown>;
+  readonly fetch?: ((url: string, signal: AbortSignal) => Promise<unknown>) | undefined;
 }
 /** The part of a WebSocket that the engine uses. The engine assigns the handlers.
  * @example
@@ -341,7 +345,8 @@ export interface Scheduler {
    * stop the timer. */
   readonly after: (milliseconds: number, run: () => void) => Cancel;
   /** Run once before the next paint, or after about 16 ms without a display. Run it at once to
-   * get an `update` after every single change. A book with `intervalMs` does not use it. */
+   * get an `update` after every single change. A book with `intervalMs` uses it only for a new
+   * status. */
   readonly frame: (run: () => void) => void;
   /** A number from 0 up to but not including 1. It spreads out retries. */
   readonly random: () => number;

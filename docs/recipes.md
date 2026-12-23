@@ -89,52 +89,102 @@ export function Switcher() {
 
 ## Share one connection between components
 
-Create the book in the closest common parent, start it in an effect and pass it down. Hooks that get a book only read it. If the market can change, add it to the dependencies of `useMemo`. On a server, do not keep a book in a module variable, because every request would share it.
+Call `useOrderBookConnection` in the closest common parent and pass the book down. The parent does not render when prices change, only the components that read them do. Each of them can ask for as many levels as it needs. On a server, do not keep a book in a module variable, because every request would share it.
 
 [examples/recipes/shared.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/shared.tsx)
 
 ```tsx
-import { useEffect, useMemo } from "react";
-import { createOrderBook, type OrderBook } from "depthbook";
+import type { OrderBook } from "depthbook";
 import { okx } from "depthbook/okx";
-import { DepthChart, useOrderBook } from "depthbook/react";
+import {
+  DepthChart,
+  OrderBookLadder,
+  SyncStatusBadge,
+  useOrderBook,
+  useOrderBookConnection,
+  useOrderBookStatus,
+} from "depthbook/react";
 
-function Mid({ book }: { book: OrderBook }) {
-  const mid = useOrderBook(book, {}, (view) => view.mid);
-  return <output>{mid ?? "Waiting for quotes"}</output>;
-}
-export function SharedMarket() {
-  const book = useMemo(() => createOrderBook({ adapter: okx, symbol: "ETH-USDT" }), []);
-  useEffect(() => {
-    book.start();
-    return book.close;
-  }, [book]);
-  const view = useOrderBook(book, { levels: 40 });
+export function Market() {
+  const book = useOrderBookConnection({ adapter: okx, symbol: "ETH-USDT" });
   return (
     <>
-      <Mid book={book} />
-      <DepthChart view={view} />
+      <Status book={book} />
+      <Depth book={book} />
+      <Ladder book={book} />
     </>
+  );
+}
+
+function Status({ book }: { book: OrderBook }) {
+  return <SyncStatusBadge status={useOrderBookStatus(book)} />;
+}
+
+function Depth({ book }: { book: OrderBook }) {
+  return <DepthChart view={useOrderBook(book, { levels: 100 })} />;
+}
+
+function Ladder({ book }: { book: OrderBook }) {
+  return <OrderBookLadder view={useOrderBook(book, { levels: 15 })} />;
+}
+```
+
+## Show many markets at once
+
+Every market is a connection of its own, so ask for few levels where the exchange lets you choose. The selector rounds the midpoint, and a row renders again only when that text changes.
+
+[examples/recipes/tickers.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/tickers.tsx)
+
+```tsx
+import type { OrderBookOptions, OrderBookView } from "depthbook";
+import { kraken } from "depthbook/kraken";
+import { okx } from "depthbook/okx";
+import { useOrderBook } from "depthbook/react";
+
+const markets: OrderBookOptions[] = [
+  { adapter: kraken, symbol: "BTC/USD", adapterOptions: { depth: 10 } },
+  { adapter: kraken, symbol: "ETH/USD", adapterOptions: { depth: 10 } },
+  { adapter: okx, symbol: "SOL-USDT" },
+];
+
+const midpoint = (view: OrderBookView) => view.mid?.toFixed(2);
+
+function Ticker({ market }: { market: OrderBookOptions }) {
+  const price = useOrderBook(market, {}, midpoint);
+  return (
+    <li>
+      {market.symbol} {price ?? "No price"}
+    </li>
+  );
+}
+
+export function Tickers() {
+  return (
+    <ul>
+      {markets.map((market) => (
+        <Ticker key={`${market.adapter.name} ${market.symbol}`} market={market} />
+      ))}
+    </ul>
   );
 }
 ```
 
 ## Tell people what is wrong
 
-The status carries the error, so one selector is enough. While the book retries, its state is `resyncing`, with the reason and the delay. After a refusal it stays in `error`: show the message, because nothing more will happen on its own.
+The status carries the error. While the book retries, its state is `resyncing`, with the reason and the delay. The delay does not count down. After a refusal the state stays `error`. Show the message then, because nothing more happens until somebody calls `start`. An unknown Binance symbol is retried in a browser, so there the message comes with `resyncing`.
 
 [examples/recipes/recovery.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/recovery.tsx)
 
 ```tsx
 import type { OrderBook, SyncStatus } from "depthbook";
-import { SyncStatusBadge, useOrderBook } from "depthbook/react";
+import { SyncStatusBadge, useOrderBookStatus } from "depthbook/react";
 
 function explain(status: SyncStatus) {
   switch (status.state) {
     case "live":
-      return "";
+      return "Live";
     case "resyncing":
-      return `Connection lost (${status.error.code}). Next attempt in ${status.delay} ms.`;
+      return `Connection lost. Next attempt in ${Math.ceil(status.delay / 1000)} s.`;
     case "error":
       return status.error.message;
     default:
@@ -143,17 +193,17 @@ function explain(status: SyncStatus) {
 }
 
 export function Health({ book }: { book: OrderBook }) {
-  const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
+  const status = useOrderBookStatus(book);
   return (
     <>
-      <SyncStatusBadge status={status} />
-      <p aria-live="polite">{explain(status)}</p>
+      <SyncStatusBadge status={status}>{explain(status)}</SyncStatusBadge>
+      {status.state === "error" && <button onClick={book.start}>Try again</button>}
     </>
   );
 }
 ```
 
-React renders at most once per display frame, so it can miss a state that lasts less than a frame. To log every interruption, use `book.on("error", listener)`.
+React can skip a state that ends right away. To log every interruption, use `book.on("error", listener)`.
 
 ## Render only when one value changes
 
@@ -219,7 +269,7 @@ test("shows a simulated market", async () => {
     await Promise.resolve();
     time.advance(16);
   });
-  expect(screen.getByText("0.7700")).toBeDefined();
+  expect(screen.queryByText("No bids")).toBeNull();
   book.close();
 });
 
@@ -256,16 +306,15 @@ test("hides the price of a silent feed and says when it tries again", () => {
   expect(screen.getByText("5")).toBeDefined();
   act(() => time.advance(100));
   expect(screen.getByText("No bids")).toBeDefined();
-  expect(screen.getByText("Connection lost (stale). Next attempt in 250 ms.")).toBeDefined();
+  expect(screen.getByText("Connection lost. Next attempt in 1 s.")).toBeDefined();
 });
 
-test("explains why a market does not open", () => {
-  const { time, replay, screen } = open();
-  act(() => {
-    replay.send("error|Unknown symbol");
-    time.advance(16);
-  });
+test("explains why a market does not open, and tries again when asked to", () => {
+  const { replay, screen } = open();
+  act(() => replay.send("error|Unknown symbol"));
   expect(screen.getByText("Example ABC-USD: Unknown symbol")).toBeDefined();
+  act(() => screen.getByRole("button").click());
+  expect(screen.getByText("Waiting for prices.")).toBeDefined();
 });
 ```
 

@@ -112,6 +112,7 @@
     "prepublishOnly": "bun run build",
     "site:test": "bun scripts/browser.ts",
     "size": "bun scripts/size.ts",
+    "consumer": "bun scripts/consumer.ts",
     "bench": "bun scripts/bench.ts",
     "smoke": "bun scripts/smoke.ts",
     "site:dev": "bun site/index.html",

@@ -40,7 +40,7 @@ test("inline socket factories do not schedule renders or reconnect on every noti
   expect(hook.result.current.bids[0]?.size).toBe("2");
   expect(connections).toBe(1);
 });
-test("a pending open uses the latest committed inline REST loader without reconnecting", async () => {
+test("a connection that is still opening keeps its REST loader when the component renders again", async () => {
   const time = clock(),
     replay = createReplay();
   const calls: number[] = [];
@@ -63,11 +63,11 @@ test("a pending open uses the latest committed inline REST loader without reconn
   hook.rerender(2);
   await act(async () => {
     replay.open();
-    replay.send({ e: "depthUpdate", s: "BTCUSDT", E: 1, U: 3, u: 3, b: [], a: [] });
+    replay.send({ e: "depthUpdate", s: "BTCUSDT", E: 1, U: 2, u: 2, b: [], a: [] });
     await Promise.resolve();
     time.advance(16);
   });
-  expect(calls).toEqual([2]);
+  expect(calls).toEqual([1]);
   expect(hook.result.current.bids[0]?.price).toBe("10");
 });
 test("fixed columns infer scale from both sides without mutating prices, quantities or keys", () => {
@@ -88,20 +88,36 @@ test("fixed columns infer scale from both sides without mutating prices, quantit
   expect(
     result.current.bids.map((row) => [row.displayPrice, row.displaySize, row.displayTotal]),
   ).toEqual([
-    ["47184.30", "0.7870", "0.7870"],
-    ["47184.18", "0.7960", "1.5830"],
+    ["47184.30", "0.787", "0.787"],
+    ["47184.18", "0.796", "1.583"],
   ]);
   expect(result.current.asks[0]?.displayPrice).toBe("47185.00");
   expect(result.current.bids[0]?.key).toBe("bid:47184.3");
   expect(view.bids[0]?.price).toBe("47184.3");
   const root = render(<OrderBookLadder view={view} {...format} />);
   expect(root.getByText("47184.30").title).toBe("47184.3");
-  expect(root.getByText("1.5830")).toBeDefined();
+  expect(root.getByText("1.583")).toBeDefined();
   root.rerender(
     <OrderBookLadder view={view} formatPrice={(p) => `$${p}`} formatSize={(v) => `${v} BTC`} />,
   );
   expect(root.getByText("$47184.3")).toBeDefined();
   expect(root.getAllByText("0.787 BTC")).toHaveLength(2);
+});
+test("zeros that an exchange appends to every number are left out", () => {
+  const { book, start, send } = setup();
+  start();
+  send(
+    frame(1, {
+      bids: [["97000.10000000", "0.50000000"]],
+      asks: [
+        ["97000.25000000", "1.00000000"],
+        ["97001", "20.00000000"],
+      ],
+    }),
+  );
+  const format = createLadderFormat(book.getView());
+  expect(["97000.10000000", "97001"].map(format.formatPrice)).toEqual(["97000.10", "97001.00"]);
+  expect(["20.00000000", 1.5].map(format.formatSize)).toEqual(["20.0", "1.5"]);
 });
 test("explicit decimal rounding handles carry and exact large wire values", () => {
   const view = setup().book.getView();

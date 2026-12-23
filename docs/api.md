@@ -8,7 +8,7 @@ Everything you can import. This page is generated from the comments your editor 
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
 - `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
 - `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
-- `depthbook/react`: [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderModel`](#laddermodel), [`OrderBookLadder`](#orderbookladder), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
+- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderModel`](#laddermodel), [`OrderBookLadder`](#orderbookladder), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
 - `depthbook/testing`: [`createReplay`](#createreplay), [`Replay`](#replay), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed)
 
 ## `depthbook`
@@ -75,7 +75,8 @@ interface OrderBookOptions<S extends string = string, O extends object = object>
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
   readonly staleMs?: number;
-  /** Fixed delay between notifications in milliseconds. One per display frame by default. */
+  /** Fixed delay between notifications in milliseconds. One per display frame by default. A new
+   * status does not wait for it. */
   readonly intervalMs?: number;
   /** Replacement for the network, for tests and proxies. */
   readonly transport?: Transport;
@@ -99,7 +100,9 @@ One market's order book. You own the connection: `start` opens it and `close` en
 
 ```ts
 interface OrderBook {
-  /** Connect, and stay in sync until `close`. Does nothing while the book is running. */
+  /** Connect, and stay in sync until `close`. Does nothing while the book is running. If the
+   * connection fails, the error arrives after this has returned, so listeners that you add next
+   * still hear it. */
   readonly start: () => void;
   /** Disconnect and clear the book. `start` opens it again. */
   readonly close: () => void;
@@ -405,7 +408,8 @@ interface Feed {
   /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
    * when an update joins the snapshot, or when a message without frames shows that none was
    * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
-  readonly snapshot?: { readonly url: string; readonly parse: (json: unknown) => Frame };
+  readonly snapshot?:
+    { readonly url: string; readonly parse: (json: unknown) => Frame } | undefined;
 }
 ```
 
@@ -544,7 +548,8 @@ interface Scheduler {
    * stop the timer. */
   readonly after: (milliseconds: number, run: () => void) => Cancel;
   /** Run once before the next paint, or after about 16 ms without a display. Run it at once to
-   * get an `update` after every single change. A book with `intervalMs` does not use it. */
+   * get an `update` after every single change. A book with `intervalMs` uses it only for a new
+   * status. */
   readonly frame: (run: () => void) => void;
   /** A number from 0 up to but not including 1. It spreads out retries. */
   readonly random: () => number;
@@ -809,9 +814,51 @@ The components work without a stylesheet. `import "depthbook/react/styles.css"` 
 - `--db-muted` and `--db-line`: column titles and the line under them
 - `--db-focus`: outline of the side that has keyboard focus
 
+### `useOrderBookConnection`
+
+Open a connection and share it. The hook returns the book without reading it, so the component does not render when prices change. Pass the book to the hooks and components that need it.
+
+It connects after mounting and disconnects after unmounting, and also while an `<Activity>` hides the component. Another market or setting is another book, and that one is empty from the first render on.
+
+You can write the options inline, because equal text, numbers, lists and plain objects change nothing. Create everything else outside of the component: a custom `adapter` or `scheduler`, a simulated market, or a function in `adapterOptions`. A new one in every render makes React stop with "Too many re-renders". New `transport` functions are used from the next connection on.
+
+```ts
+function useOrderBookConnection<S extends string, O extends object>(
+  options: OrderBookOptions<S, O>,
+): OrderBook;
+```
+
+Example:
+
+```tsx
+function Market() {
+  const book = useOrderBookConnection({ adapter: okx, symbol: "BTC-USDT" });
+  useEffect(() => book.on("error", console.warn), [book]);
+  return <Ladder book={book} />;
+}
+function Ladder({ book }: { book: OrderBook }) {
+  return <OrderBookLadder view={useOrderBook(book)} />;
+}
+```
+
+### `useOrderBookStatus`
+
+Read the status of a book. The component renders when the status changes and not when prices do, and it learns at once when the prices are gone.
+
+```ts
+function useOrderBookStatus(book: OrderBook): SyncStatus;
+```
+
+Example:
+
+```tsx
+const status = useOrderBookStatus(book);
+if (status.state === "error") return <button onClick={book.start}>Try again</button>;
+```
+
 ### `useOrderBook`
 
-Read an order book in a component. It renders at most once per display frame, or per `intervalMs`.
+Read an order book in a component. The book renders it at most once per display frame, or per `intervalMs`. A server renders an empty book.
 
 ```ts
 function useOrderBook<S extends string, O extends object>(
@@ -840,16 +887,13 @@ Example:
 
 ```ts
 const mid = useOrderBook(book, {}, (view) => view.mid);
-const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
 ```
 
 ### `BookInput`
 
 What the hooks accept: options, or a book.
 
-Options belong to the component. It connects after mounting, reconnects when the market or a setting changes and disconnects on unmount. You can write them inline, because equal values change nothing. Only a custom `adapter` or `scheduler` has to be created outside of the component, so that it is the same object every time. New `transport` functions are used from the next connection on. Two hooks with options are two connections.
-
-A book is only read. Whoever created it starts and closes it.
+With options the hook opens a connection of its own, as `useOrderBookConnection` does. Two hooks with options are two connections. A book is only read. Whoever created it starts and closes it.
 
 ```ts
 type BookInput<S extends string = string, O extends object = object> =
@@ -885,7 +929,7 @@ Rows for a ladder with your own markup. It needs no DOM, so it works in React Na
 ```ts
 function useOrderBookLadder<S extends string, O extends object>(
   input: BookInput<S, O>,
-  options: ViewOptions & LadderFormat = {},
+  { formatPrice, formatSize, ...options }: ViewOptions & LadderFormat = {},
 ): LadderModel;
 ```
 
@@ -1041,7 +1085,7 @@ const props: DepthChartProps = { view, height: 200 };
 
 ### `SyncStatusBadge`
 
-The state of the book as a word. Screen readers announce it when it changes.
+The state of the book in a word, or in words of your own. Screen readers announce it when it changes.
 
 ```ts
 function SyncStatusBadge(props: SyncStatusBadgeProps): ReactElement;
@@ -1059,8 +1103,10 @@ Props of `SyncStatusBadge`.
 
 ```ts
 interface SyncStatusBadgeProps {
-  /** From `getSnapshot`, or from a hook that selects it. */
+  /** From `useOrderBookStatus`, or from `getSnapshot`. */
   readonly status: SyncStatus;
+  /** What to say about it. The name of the state by default. */
+  readonly children?: ReactNode;
 }
 ```
 
@@ -1078,7 +1124,10 @@ Print every row with the same number of decimals, so that the columns line up. N
 function createLadderFormat(
   view: OrderBookView,
   decimals: LadderDecimals = {},
-): Required<LadderFormat>;
+): {
+  readonly formatPrice: (price: string) => string;
+  readonly formatSize: (quantity: string | number) => string;
+};
 ```
 
 Example:
@@ -1109,7 +1158,7 @@ const format: LadderFormat = { formatPrice: (price) => `$${price}` };
 
 ### `LadderDecimals`
 
-How many decimal places to print, each from 0 to 100. One that you leave out is the largest number of places in any row of the view.
+How many decimal places to print, each from 0 to 100. Leave one out to print as many as the rows of the view need, without the zeros that some exchanges append.
 
 ```ts
 interface LadderDecimals {
@@ -1176,7 +1225,7 @@ replay.disconnect();
 
 ### `createMockFeed`
 
-Simulate a market without a network: 240 levels per side that drift at random. Pass your own random numbers, from 0 up to but not including 1, to get the same market every time.
+Simulate a market without a network: 240 levels per side that drift at random. Pass your own random numbers, from 0 up to but not including 1, to get the same market every time. It can look different in another version of depthbook, so do not write its prices into a test.
 
 ```ts
 function createMockFeed(random: () => number = Math.random): MockFeed;
@@ -1202,6 +1251,9 @@ interface MockFeed {
   readonly setRate: (rate: number) => void;
   /** Largest price move per update, a positive integer. 2 at first. */
   readonly setVolatility: (ticks: number) => void;
+  /** Milliseconds that every connection takes to open, 0 at first. Without it the simulated
+   * market connects too fast to see how your app looks while it waits. */
+  readonly setLatency: (milliseconds: number) => void;
   /** Lose the next update. The book notices, hides its prices and recovers. */
   readonly injectGap: () => void;
 }

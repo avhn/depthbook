@@ -13,7 +13,7 @@ export type BybitSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
  */
 export interface BybitOptions {
   /** Levels per side, 50 by default. Bybit updates deeper books less often. */
-  readonly depth?: 1 | 50 | 200 | 1000;
+  readonly depth?: 1 | 50 | 200 | 1000 | undefined;
 }
 
 function unsigned(value: unknown) {

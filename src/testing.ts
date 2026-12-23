@@ -67,11 +67,15 @@ export interface MockFeed {
   readonly setRate: (rate: number) => void;
   /** Largest price move per update, a positive integer. 2 at first. */
   readonly setVolatility: (ticks: number) => void;
+  /** Milliseconds that every connection takes to open, 0 at first. Without it the simulated
+   * market connects too fast to see how your app looks while it waits. */
+  readonly setLatency: (milliseconds: number) => void;
   /** Lose the next update. The book notices, hides its prices and recovers. */
   readonly injectGap: () => void;
 }
 /** Simulate a market without a network: 240 levels per side that drift at random. Pass your
- * own random numbers, from 0 up to but not including 1, to get the same market every time.
+ * own random numbers, from 0 up to but not including 1, to get the same market every time. It
+ * can look different in another version of depthbook, so do not write its prices into a test.
  * @example
  * const feed = createMockFeed();
  * const book = createOrderBook(feed.options);
@@ -80,6 +84,7 @@ export interface MockFeed {
 export function createMockFeed(random: () => number = Math.random): MockFeed {
   let rate = 12,
     volatility = 2,
+    latency = 0,
     skip = false;
   const adapter = defineAdapter<"MOCK">({
     name: "Simulated",
@@ -93,7 +98,11 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
         mid = 47000,
         active = true,
         timer: ReturnType<typeof setTimeout>;
-      const size = () => (0.02 + random() * 1.5).toFixed(4);
+      // Little is on offer near the midpoint and more further away, with a few large orders.
+      function size(distance: number) {
+        const share = random();
+        return ((0.02 + share) * (share > 0.97 ? 9 : 1) * (0.4 + distance / 50)).toFixed(4);
+      }
       const depth = 240;
       function tick() {
         const initial = seq === 0,
@@ -113,7 +122,7 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
               (after - previous) * direction > depth ||
               random() < 0.025
             )
-              rows.push([after.toFixed(2), size()]);
+              rows.push([after.toFixed(2), size(i)]);
           }
           return rows;
         }
@@ -153,13 +162,14 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
         active = false;
         clearTimeout(timer);
       };
-      queueMicrotask(() => {
-        if (active) {
-          ws.onopen?.();
-          next = performance.now();
-          pump();
-        }
-      });
+      function open() {
+        if (!active) return;
+        ws.onopen?.();
+        next = performance.now();
+        pump();
+      }
+      if (latency) timer = setTimeout(open, latency);
+      else queueMicrotask(open);
       return ws;
     },
   };
@@ -170,6 +180,10 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
     },
     setVolatility(value) {
       volatility = positive(value, "volatility");
+    },
+    setLatency(value) {
+      // A longer timer than this would run at once.
+      latency = value === 0 ? 0 : Math.min(positive(value, "latency"), 2 ** 31 - 1);
     },
     injectGap() {
       skip = true;

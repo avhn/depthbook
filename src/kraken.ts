@@ -13,7 +13,7 @@ export type KrakenSymbol = `${Uppercase<string>}/${Uppercase<string>}`;
  */
 export interface KrakenOptions {
   /** Levels per side, 100 by default. */
-  readonly depth?: 10 | 25 | 100 | 500 | 1000;
+  readonly depth?: 10 | 25 | 100 | 500 | 1000 | undefined;
 }
 /** Kraken's checksum: an unsigned CRC32 over the best 10 asks and then the best 10 bids. Pass
  * prices and sizes exactly as Kraken wrote them, because trailing zeros count.

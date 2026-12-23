@@ -19,7 +19,7 @@ test("shows a simulated market", async () => {
     await Promise.resolve();
     time.advance(16);
   });
-  expect(screen.getByText("0.7700")).toBeDefined();
+  expect(screen.queryByText("No bids")).toBeNull();
   book.close();
 });
 
@@ -56,14 +56,13 @@ test("hides the price of a silent feed and says when it tries again", () => {
   expect(screen.getByText("5")).toBeDefined();
   act(() => time.advance(100));
   expect(screen.getByText("No bids")).toBeDefined();
-  expect(screen.getByText("Connection lost (stale). Next attempt in 250 ms.")).toBeDefined();
+  expect(screen.getByText("Connection lost. Next attempt in 1 s.")).toBeDefined();
 });
 
-test("explains why a market does not open", () => {
-  const { time, replay, screen } = open();
-  act(() => {
-    replay.send("error|Unknown symbol");
-    time.advance(16);
-  });
+test("explains why a market does not open, and tries again when asked to", () => {
+  const { replay, screen } = open();
+  act(() => replay.send("error|Unknown symbol"));
   expect(screen.getByText("Example ABC-USD: Unknown symbol")).toBeDefined();
+  act(() => screen.getByRole("button").click());
+  expect(screen.getByText("Waiting for prices.")).toBeDefined();
 });

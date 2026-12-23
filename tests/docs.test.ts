@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { examples, reference } from "../scripts/api.js";
 import manifest from "../package.json";
+import { compile } from "./compile.js";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) => Bun.file(join(root, path)).text();
@@ -13,18 +13,7 @@ test("the API reference matches the doc comments (run `bun run docs`)", async ()
 });
 
 test("every example in a doc comment compiles", async () => {
-  // Ignored by Git, the formatter and the linter, but still below the project's tsconfig.
-  const cache = join(root, "node_modules/.cache");
-  await mkdir(cache, { recursive: true });
-  const directory = await mkdtemp(join(cache, "examples-"));
-  try {
-    const file = join(directory, "examples.tsx");
-    await Bun.write(file, await examples());
-    const check = Bun.spawnSync([process.execPath, "check", "--no-script", file], { cwd: root });
-    expect(check.stdout.toString() + check.stderr.toString()).toContain("No type errors");
-  } finally {
-    await rm(directory, { recursive: true });
-  }
+  expect(await compile([await examples()])).toContain("No type errors");
 });
 
 test("every recipe is a file that CI compiles", async () => {

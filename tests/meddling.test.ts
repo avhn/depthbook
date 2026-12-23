@@ -4,6 +4,7 @@ import {
   BookError,
   createOrderBook,
   defineAdapter,
+  type BookSnapshot,
   type Frame,
   type Scheduler,
   type Socket,
@@ -19,7 +20,8 @@ test("a book survives whatever its callbacks do", async () => {
       fc.infiniteStream(fc.nat(99)),
       fc.boolean(),
       fc.boolean(),
-      async (dice, hasRest, isImmediate) => {
+      fc.constantFrom(undefined, 20),
+      async (dice, hasRest, isImmediate, intervalMs) => {
         const roll = () => Number(dice.next().value);
         const chance = (percent: number) => roll() < percent;
         let isCalm = false;
@@ -84,6 +86,7 @@ test("a book survives whatever its callbacks do", async () => {
           try {
             if (chance(40)) deliver(net.sockets.at(-1 - (roll() % 2)));
             if (chance(20)) time.advance(roll());
+            if (chance(20)) screen.advance(16);
             if (chance(40)) close();
             if (chance(40)) start();
           } catch (error) {
@@ -92,12 +95,20 @@ test("a book survives whatever its callbacks do", async () => {
           nesting--;
         }
         // An exchange can also turn the market down, which ends the attempts like close() does.
-        function answer<T>(give: () => T) {
+        // While a connection opens, the book says so a moment later, and not at all if somebody
+        // closes it before.
+        let refusal: BookError | undefined;
+        function answer<T>(give: () => T, isOpening = false) {
           const before = book.getSnapshot();
           meddle();
           if (isCalm || book.getSnapshot() !== before || !chance(1)) return give();
-          wanted = false;
-          throw new BookError("rejected", "Unknown symbol");
+          const reason = new BookError("rejected", "Unknown symbol");
+          const forget = () => {
+            if (refusal === reason) refusal = undefined;
+          };
+          if (isOpening) queueMicrotask(() => queueMicrotask(forget));
+          refusal = reason;
+          throw reason;
         }
 
         const time = clock();
@@ -116,8 +127,8 @@ test("a book survives whatever its callbacks do", async () => {
         const book = createOrderBook({
           adapter: defineAdapter({
             name: "test",
-            connect: () =>
-              answer(() => ({
+            connect: () => {
+              const give = () => ({
                 url: "test",
                 ping: "ping",
                 subscribe: ["log in", "subscribe"],
@@ -129,7 +140,9 @@ test("a book survives whatever its callbacks do", async () => {
                     parse: (seq: unknown) => answer(() => read(Number(seq), "snapshot")),
                   },
                 }),
-              })),
+              });
+              return answer(give, true);
+            },
             sequence(previous, { seq }, first) {
               if (!wanted) problems.push("Asked about an update after closing");
               meddle();
@@ -144,8 +157,10 @@ test("a book survives whatever its callbacks do", async () => {
           }),
           symbol: "X",
           staleMs: 100,
+          intervalMs,
           scheduler: {
-            after: planned(time),
+            // No other timer is this short. It belongs to the listeners, not to a connection.
+            after: (ms, run) => planned(ms === intervalMs ? screen : time)(ms, run),
             frame(run) {
               if (isImmediate) run();
               else planned(screen)(16, run);
@@ -186,19 +201,26 @@ test("a book survives whatever its callbacks do", async () => {
           },
         });
         let renders = 0;
+        const heard: (BookSnapshot | undefined)[] = [undefined, undefined];
         // Two of each, because the first one can change what the second is about to hear.
         for (let index = 0; index < 2; index++) {
-          let heard = -1;
           book.on("update", (snapshot) => {
             renders++;
             if (snapshot !== book.getSnapshot()) problems.push("Late update");
-            if (snapshot.version <= heard) problems.push("The same update twice");
-            heard = snapshot.version;
+            if (snapshot.version <= (heard[index]?.version ?? -1)) {
+              problems.push("The same update twice");
+            }
+            heard[index] = snapshot;
             meddle();
           });
           for (const event of ["status", "resync"] as const) {
             book.on(event, (status) => {
               if (status !== book.getSnapshot().status) problems.push(`Late ${status.state}`);
+              if (index === 0 && status.state === "error" && status.error.code === "rejected") {
+                if (!refusal) problems.push("Refused without a reason");
+                refusal = undefined;
+                wanted = false;
+              }
               meddle();
             });
           }
@@ -221,7 +243,7 @@ test("a book survives whatever its callbacks do", async () => {
         function checkSettled() {
           check();
           expect(problems).toEqual([]);
-          expect(screen.tasks.size).toBeLessThanOrEqual(1);
+          expect(screen.tasks.size).toBeLessThanOrEqual(intervalMs ? 2 : 1);
           const { state } = book.getSnapshot().status;
           const connections = net.sockets.filter((socket) => !socket.closed).length;
           if (!wanted) {
@@ -230,11 +252,23 @@ test("a book survives whatever its callbacks do", async () => {
             return;
           }
           expect(["idle", "closed", "error", "stale"]).not.toContain(state);
+          if (refusal && state === "connecting") return;
           const [fewest, most] = state === "resyncing" ? [0, 0] : [1, state === "live" ? 2 : 1];
           expect(connections).toBeGreaterThanOrEqual(fewest);
           expect(connections).toBeLessThanOrEqual(most);
           // Something always comes next, a deadline or another attempt.
           expect(time.tasks.size).toBeGreaterThan(0);
+        }
+
+        // Nobody waits longer than a frame for a status or an interval for prices, unless the book
+        // changes again in the meantime.
+        function showFrame() {
+          const now = book.getSnapshot();
+          const isUnchanged = () => book.getSnapshot() === now;
+          screen.advance(16);
+          for (const last of heard) if (isUnchanged()) expect(last?.status).toBe(now.status);
+          if (intervalMs) screen.advance(intervalMs - 16);
+          for (const last of heard) if (isUnchanged()) expect(last).toBe(now);
         }
 
         const opened = new Set<Socket>();
@@ -251,11 +285,12 @@ test("a book survives whatever its callbacks do", async () => {
           const socket = talking[roll() % talking.length];
           const { status } = book.getSnapshot();
           const action = roll();
-          if (!wanted && chance(50)) start();
+          if (refusal && chance(50)) await Promise.resolve();
+          else if (!wanted && chance(50)) start();
           else if (status.state === "resyncing" && chance(50)) time.advance(status.delay);
           else if (action < 1) close();
           else if (action < 21) time.advance(roll() / 2);
-          else if (action < 27) screen.advance(16);
+          else if (action < 27) showFrame();
           else if (action < 40) await Promise.resolve();
           else if (action < 50) move();
           else if (!socket) continue;

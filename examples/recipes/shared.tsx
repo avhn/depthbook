@@ -1,23 +1,33 @@
-import { useEffect, useMemo } from "react";
-import { createOrderBook, type OrderBook } from "depthbook";
+import type { OrderBook } from "depthbook";
 import { okx } from "depthbook/okx";
-import { DepthChart, useOrderBook } from "depthbook/react";
+import {
+  DepthChart,
+  OrderBookLadder,
+  SyncStatusBadge,
+  useOrderBook,
+  useOrderBookConnection,
+  useOrderBookStatus,
+} from "depthbook/react";
 
-function Mid({ book }: { book: OrderBook }) {
-  const mid = useOrderBook(book, {}, (view) => view.mid);
-  return <output>{mid ?? "Waiting for quotes"}</output>;
-}
-export function SharedMarket() {
-  const book = useMemo(() => createOrderBook({ adapter: okx, symbol: "ETH-USDT" }), []);
-  useEffect(() => {
-    book.start();
-    return book.close;
-  }, [book]);
-  const view = useOrderBook(book, { levels: 40 });
+export function Market() {
+  const book = useOrderBookConnection({ adapter: okx, symbol: "ETH-USDT" });
   return (
     <>
-      <Mid book={book} />
-      <DepthChart view={view} />
+      <Status book={book} />
+      <Depth book={book} />
+      <Ladder book={book} />
     </>
   );
+}
+
+function Status({ book }: { book: OrderBook }) {
+  return <SyncStatusBadge status={useOrderBookStatus(book)} />;
+}
+
+function Depth({ book }: { book: OrderBook }) {
+  return <DepthChart view={useOrderBook(book, { levels: 100 })} />;
+}
+
+function Ladder({ book }: { book: OrderBook }) {
+  return <OrderBookLadder view={useOrderBook(book, { levels: 15 })} />;
 }

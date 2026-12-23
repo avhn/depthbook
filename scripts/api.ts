@@ -56,6 +56,7 @@ function declaration(code: string) {
     const body = / \{\n(?: {4}.*\n)+ {2}\}/g;
     return code
       .slice(0, code.indexOf("\n}\n") + 2)
+      .replace(/^( +readonly \w+\?: .*) \| undefined;$/gm, "$1;")
       .replace(comment, "")
       .replace(body, ";");
   }
@@ -63,7 +64,8 @@ function declaration(code: string) {
   if (code.startsWith("const")) {
     return code.replace(/^(const \w+) = defineAdapter(<[^(]+>)[^]*/, "$1: Adapter$2;");
   }
-  const signature = code.slice(0, code.search(/(?: \{|;)\n/));
+  // An object that is returned also begins with a brace, but after a colon.
+  const signature = code.slice(0, code.search(/(?<=^\S.*)(?<!:)(?: \{|;)$/m));
   return `${signature.replace(/\(\{[^}]*\}: /, "(props: ")};`;
 }
 
@@ -163,7 +165,7 @@ export async function examples() {
   const functions = loaded
     .flatMap(({ entries }) => entries)
     .map(({ name, example }, index) => `export function use${name}${index}() {\n${example}\n}`);
-  return [...imports, context, ...functions].join("\n");
+  return [`import { useEffect } from "react";`, ...imports, context, ...functions].join("\n");
 }
 
 if (import.meta.main) await Bun.write(`${root}/docs/api.md`, await reference());

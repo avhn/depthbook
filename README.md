@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 4.5 kB gzip" src="https://img.shields.io/badge/core-4.5%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 4.6 kB gzip" src="https://img.shields.io/badge/core-4.6%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -115,13 +115,19 @@ It is a single short run. Repeat it on your machine with `bun run site:build && 
 
 ## React
 
-`useOrderBook` and `useOrderBookLadder` return plain data and need no DOM, so they also work in React Native. `OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made React components for the browser. The ladder mounts only the rows you can see and scrolls with the keyboard. The chart describes itself in text for screen readers. For a design of your own, build the rows with `useOrderBookLadder`.
+`useOrderBook` with options is all that one component needs. If several show the same market, open the connection once and pass the book to them, as in [this recipe](docs/recipes.md#share-one-connection-between-components):
 
-Every hook with options opens its own connection. To feed several components from one, create the book yourself and pass it to each hook, as in [this recipe](docs/recipes.md#share-one-connection-between-components). With a selector, the book renders a component again only when the value it picks has changed:
+| Hook                                         | Gives you                                                    | Renders the component again when                 |
+| -------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
+| `useOrderBookConnection(options)`            | The book, connected for as long as the component is mounted  | You choose another market or setting             |
+| `useOrderBookStatus(book)`                   | Its status, and the error if it has one                      | The status changes                               |
+| `useOrderBook(book, { levels, grouping })`   | Rows, totals, spread and midpoint                            | The book changes, at most once per display frame |
+| `useOrderBook(book, {}, (view) => view.mid)` | One value that you pick                                      | That value changes                               |
+| `useOrderBookLadder(book, { levels })`       | Rows for your own markup, with display text and a bar length | The book changes, at most once per display frame |
 
-```ts
-const mid = useOrderBook(book, {}, (view) => view.mid);
-```
+The hooks need no DOM, so they work in React Native too. `useOrderBook` and `useOrderBookLadder` also take options in place of the book, and then each call opens a connection of its own.
+
+`OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The ladder mounts only the rows you can see and scrolls with the keyboard. The chart describes itself in text for screen readers.
 
 ## Testing without a network
 
@@ -133,10 +139,10 @@ Minified and gzipped, without React:
 
 | Import                                |          Size |
 | ------------------------------------- | ------------: |
-| `depthbook`                           |        4.5 kB |
+| `depthbook`                           |        4.6 kB |
 | One exchange                          | 1.0 to 1.6 kB |
-| `depthbook/react`, including the core |        7.1 kB |
-| `depthbook/testing`                   |        0.9 kB |
+| `depthbook/react`, including the core |        7.5 kB |
+| `depthbook/testing`                   |        1.1 kB |
 
 CI fails when an import exceeds its budget or the size in this table.
 
@@ -147,7 +153,7 @@ CI fails when an import exceeds its budget or the size in this table.
 | Browsers     | ES2022 with BigInt, WebSocket and fetch. Tested in Chrome.                                                                                                                                   |
 | Node.js      | 22 or newer, which has WebSocket built in. The published build was run on 22.17, 24.4 and 26.13.                                                                                             |
 | Bun          | 1.5.0 runs the tests.                                                                                                                                                                        |
-| React        | 18 or newer. The tests run on 19.                                                                                                                                                            |
+| React        | 18 or newer. The tests run on both 18 and 19.                                                                                                                                                |
 | React Native | An [Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md) with native lists is type checked and bundled for iOS and Android. It has not been tried on a device. |
 
 Kraken's checksum needs the numbers exactly as they were written. Reading them that way takes Chrome or Edge 114, Firefox 135, Safari 18.4, Node.js 21 or Bun 1.1.43. Hermes, the engine of React Native, cannot do it. There the adapter stops with `rejected` instead of guessing. [Details](docs/usage-policy.md#kraken).

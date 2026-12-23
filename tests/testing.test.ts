@@ -3,6 +3,39 @@ import { createOrderBook } from "depthbook";
 import { createMockFeed } from "depthbook/testing";
 import { clock } from "./helper.js";
 
+test("a simulated connection can take a while to open", async () => {
+  jest.useFakeTimers();
+  const feed = createMockFeed(() => 0.5);
+  const book = createOrderBook({ ...feed.options, scheduler: clock().scheduler });
+  const state = () => book.getSnapshot().status.state;
+  try {
+    feed.setLatency(500);
+    book.start();
+    jest.advanceTimersByTime(499);
+    expect(state()).toBe("connecting");
+    jest.advanceTimersByTime(1);
+    expect(state()).toBe("live");
+    book.close();
+    book.start();
+    book.close();
+    expect(jest.getTimerCount()).toBe(0);
+    feed.setLatency(0);
+    book.start();
+    await Promise.resolve();
+    expect(state()).toBe("live");
+    book.close();
+    // A timer that is too long for the runtime would fire at once.
+    feed.setLatency(2 ** 31);
+    book.start();
+    jest.advanceTimersByTime(1000);
+    expect(state()).toBe("connecting");
+    expect(() => feed.setLatency(-1)).toThrow("latency must be a positive integer, got -1");
+  } finally {
+    book.close();
+    jest.useRealTimers();
+  }
+});
+
 test("mock feed delivers individual sub-millisecond updates and stops mid-burst", async () => {
   jest.useFakeTimers();
   const feed = createMockFeed(() => 0.5);

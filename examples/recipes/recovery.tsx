@@ -1,12 +1,12 @@
 import type { OrderBook, SyncStatus } from "depthbook";
-import { SyncStatusBadge, useOrderBook } from "depthbook/react";
+import { SyncStatusBadge, useOrderBookStatus } from "depthbook/react";
 
 function explain(status: SyncStatus) {
   switch (status.state) {
     case "live":
-      return "";
+      return "Live";
     case "resyncing":
-      return `Connection lost (${status.error.code}). Next attempt in ${status.delay} ms.`;
+      return `Connection lost. Next attempt in ${Math.ceil(status.delay / 1000)} s.`;
     case "error":
       return status.error.message;
     default:
@@ -15,11 +15,11 @@ function explain(status: SyncStatus) {
 }
 
 export function Health({ book }: { book: OrderBook }) {
-  const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
+  const status = useOrderBookStatus(book);
   return (
     <>
-      <SyncStatusBadge status={status} />
-      <p aria-live="polite">{explain(status)}</p>
+      <SyncStatusBadge status={status}>{explain(status)}</SyncStatusBadge>
+      {status.state === "error" && <button onClick={book.start}>Try again</button>}
     </>
   );
 }

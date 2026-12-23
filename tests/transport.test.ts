@@ -154,13 +154,14 @@ test("a deadline beyond the longest possible timer does not run out at once", as
   book.close();
 });
 
-test("a runtime without WebSocket is told what to do, once", () => {
+test("a runtime without WebSocket is told what to do, once", async () => {
   Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: undefined });
   const time = clock();
   const book = createOrderBook({ adapter: okx, symbol: "BTC-USDT", scheduler: time.scheduler });
   const errors: string[] = [];
   book.on("error", ({ code, message }) => errors.push(`${code} ${message}`));
   book.start();
+  await Promise.resolve();
   time.advance(60000);
   expect(errors).toEqual([
     "rejected OKX BTC-USDT: This runtime has no WebSocket. Pass one as transport.socket",

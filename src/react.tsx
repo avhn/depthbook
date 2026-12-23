@@ -8,7 +8,9 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type ReactElement,
+  type ReactNode,
 } from "react";
+import { Book, idle } from "./book.js";
 import {
   createOrderBook,
   type BookSnapshot,
@@ -25,13 +27,9 @@ export { createLadderFormat, type LadderFormat, type LadderDecimals } from "./fo
 
 /** What the hooks accept: options, or a book.
  *
- * Options belong to the component. It connects after mounting, reconnects when the market or a
- * setting changes and disconnects on unmount. You can write them inline, because equal values
- * change nothing. Only a custom `adapter` or `scheduler` has to be created outside of the
- * component, so that it is the same object every time. New `transport` functions are used from
- * the next connection on. Two hooks with options are two connections.
- *
- * A book is only read. Whoever created it starts and closes it.
+ * With options the hook opens a connection of its own, as `useOrderBookConnection` does. Two
+ * hooks with options are two connections. A book is only read. Whoever created it starts and
+ * closes it.
  * @example
  * function Market({ input }: { input: BookInput }) {
  *   return <OrderBookLadder view={useOrderBook(input)} />;
@@ -46,67 +44,168 @@ export type BookInput<S extends string = string, O extends object = object> =
  */
 export type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T;
 
-function shallowEqual(previous: object, next: object) {
-  if (Object.keys(previous).length !== Object.keys(next).length) return false;
-  return Object.keys(next).every(
-    (key) =>
-      Object.hasOwn(previous, key) && Object.is(Reflect.get(previous, key), Reflect.get(next, key)),
+function hasEqualValues(previous: object, next: object, compare: typeof Object.is = Object.is) {
+  return Reflect.ownKeys({ ...previous, ...next }).every((key) =>
+    compare(Reflect.get(previous, key), Reflect.get(next, key)),
   );
 }
 
-// Inline option literals should not cause a reconnect on every external store render.
-function useShallow<T extends object | undefined>(value: T): T {
-  const cache = useRef(value);
-  const previous = cache.current;
-  if (previous === value) return previous;
-  if (previous && value && shallowEqual(previous, value)) return previous;
-  cache.current = value;
-  return value;
+// Lists and plain objects count by their values, everything else by its identity.
+function isEqual(previous: unknown, next: unknown): boolean {
+  if (Object.is(previous, next)) return true;
+  if (!(previous instanceof Object && next instanceof Object)) return false;
+  const kind: unknown = Object.getPrototypeOf(previous);
+  return (
+    (kind === Object.prototype || kind === Array.prototype) &&
+    kind === Object.getPrototypeOf(next) &&
+    // To an adapter, undefined can be something else than nothing.
+    Reflect.ownKeys(previous).length === Reflect.ownKeys(next).length &&
+    hasEqualValues(previous, next, isEqual)
+  );
 }
 
-// An inline callback must not restart a connection on its own store updates.
-// Resolve the latest committed callbacks when opening the next connection.
-function useStableTransport(config: Pick<OrderBookOptions, "transport"> | undefined) {
-  const callbacks = useRef(config?.transport);
+// Options written inline are new objects in every render. Only different values make another
+// connection, and functions of the transport never do.
+function isSameConnection(previous: OrderBookOptions, next: OrderBookOptions) {
+  const { transport: before, adapterOptions: oldOptions = {}, ...settings } = previous;
+  const { transport: after, adapterOptions: newOptions = {}, ...newSettings } = next;
+  return (
+    hasEqualValues(settings, newSettings) &&
+    isEqual(oldOptions, newOptions) &&
+    !before?.socket === !after?.socket &&
+    !before?.fetch === !after?.fetch
+  );
+}
+
+interface OwnBook {
+  readonly options: OrderBookOptions;
+  readonly book: OrderBook;
+}
+
+// The book of some options, started after mounting and closed after unmounting. It lives in
+// state, because React may forget a memo and that would cost the connection.
+function useOwnBook(options: OrderBookOptions | undefined) {
+  const transport = useRef(options?.transport);
   useEffect(() => {
-    callbacks.current = config?.transport;
-  }, [config?.transport]);
-  const hasSocket = Boolean(config?.transport?.socket);
-  const hasFetch = Boolean(config?.transport?.fetch);
-  return useMemo<Transport>(
-    () => ({
-      ...(hasSocket ? { socket: (url: string) => callbacks.current!.socket!(url) } : {}),
-      ...(hasFetch
-        ? { fetch: (url: string, signal: AbortSignal) => callbacks.current!.fetch!(url, signal) }
-        : {}),
-    }),
-    [hasSocket, hasFetch],
-  );
-}
+    transport.current = options?.transport;
+  }, [options?.transport]);
 
-function useBook<S extends string, O extends object>(input: BookInput<S, O>) {
-  const external = "getView" in input ? input : undefined;
-  const config = "adapter" in input ? input : undefined;
-  const adapterOptions = useShallow(config?.adapterOptions);
-  const transport = useStableTransport(config);
-  const stableConfig = useShallow(
-    config && {
-      ...config,
-      ...(adapterOptions ? { adapterOptions } : {}),
-      transport,
-    },
-  );
-  const book = useMemo(() => external ?? createOrderBook(stableConfig!), [external, stableConfig]);
+  function create(): OwnBook | undefined {
+    if (!options) return undefined;
+    // These run when a connection opens, so they find the functions of the latest render. The
+    // snapshot comes from the same source as the socket before it.
+    let source: Transport | undefined;
+    const latest = {
+      ...(options.transport?.socket && {
+        socket: (url: string) => (source = transport.current!).socket!(url),
+      }),
+      ...(options.transport?.fetch && {
+        fetch: (url: string, signal: AbortSignal) =>
+          (source ?? transport.current!).fetch!(url, signal),
+      }),
+    };
+    return { options, book: createOrderBook({ ...options, transport: latest }) };
+  }
+  const [previous, setOwn] = useState(create);
+  let own = previous;
+  if (options ? !own || !isSameConnection(own.options, options) : own) {
+    own = create();
+    setOwn(own);
+  }
+
+  const book = own?.book;
+  // StrictMode and hot reloads unmount a component and mount it again at once. So wait a moment
+  // before closing, and keep the connection if the same book comes back.
+  const leaving = useRef<OrderBook>(undefined);
   useEffect(() => {
-    if (external) return;
+    if (leaving.current !== book) leaving.current?.close();
+    leaving.current = undefined;
+    if (!book) return;
     book.start();
-    return book.close;
-  }, [book, external]);
+    return () => {
+      leaving.current = book;
+      queueMicrotask(() => {
+        if (leaving.current === book) book.close();
+      });
+    };
+  }, [book]);
   return book;
 }
 
-/** Read an order book in a component. It renders at most once per display frame, or per
- * `intervalMs`.
+/** Open a connection and share it. The hook returns the book without reading it, so the
+ * component does not render when prices change. Pass the book to the hooks and components that
+ * need it.
+ *
+ * It connects after mounting and disconnects after unmounting, and also while an `<Activity>`
+ * hides the component. Another market or setting is another book, and that one is empty from
+ * the first render on.
+ *
+ * You can write the options inline, because equal text, numbers, lists and plain objects change
+ * nothing. Create everything else outside of the component: a custom `adapter` or `scheduler`,
+ * a simulated market, or a function in `adapterOptions`. A new one in every render makes React
+ * stop with "Too many re-renders". New `transport` functions are used from the next connection
+ * on.
+ * @example
+ * function Market() {
+ *   const book = useOrderBookConnection({ adapter: okx, symbol: "BTC-USDT" });
+ *   useEffect(() => book.on("error", console.warn), [book]);
+ *   return <Ladder book={book} />;
+ * }
+ * function Ladder({ book }: { book: OrderBook }) {
+ *   return <OrderBookLadder view={useOrderBook(book)} />;
+ * }
+ */
+export function useOrderBookConnection<S extends string, O extends object>(
+  options: OrderBookOptions<S, O>,
+): OrderBook {
+  return useOwnBook(options)!;
+}
+
+// A server has no connection, and a page has to start with what the server has rendered. So
+// both begin with an empty book, whatever the real one has received by then.
+const emptyBook = new Book();
+const unstarted: Pick<OrderBook, "getSnapshot" | "getView"> = {
+  getSnapshot: () => idle,
+  getView: (options) => emptyBook.view(options),
+};
+
+// React reads more often than the book changes, and a selector may return a new object each
+// time. So compute the result once per snapshot.
+function createReader<T>(
+  book: Pick<OrderBook, "getSnapshot" | "getView">,
+  options: ViewOptions,
+  selector: BookSelector<T> | undefined,
+) {
+  let previous: BookSnapshot | undefined;
+  let result: T | OrderBookView;
+  return () => {
+    const snapshot = book.getSnapshot();
+    if (snapshot !== previous) {
+      const view = book.getView(options);
+      result = selector ? selector(view, snapshot) : view;
+      previous = snapshot;
+    }
+    return result;
+  };
+}
+
+/** Read the status of a book. The component renders when the status changes and not when prices
+ * do, and it learns at once when the prices are gone.
+ * @example
+ * const status = useOrderBookStatus(book);
+ * if (status.state === "error") return <button onClick={book.start}>Try again</button>;
+ */
+export function useOrderBookStatus(book: OrderBook): SyncStatus {
+  const subscribe = useMemo(() => (listener: () => void) => book.on("status", listener), [book]);
+  return useSyncExternalStore(
+    subscribe,
+    () => book.getSnapshot().status,
+    () => idle.status,
+  );
+}
+
+/** Read an order book in a component. The book renders it at most once per display frame, or per
+ * `intervalMs`. A server renders an empty book.
  * @example
  * const { bids, asks } = useOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 10 });
  */
@@ -117,7 +216,6 @@ export function useOrderBook<S extends string, O extends object>(
 /** Read one value. The book renders the component again only when that value has changed.
  * @example
  * const mid = useOrderBook(book, {}, (view) => view.mid);
- * const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
  */
 export function useOrderBook<S extends string, O extends object, T>(
   input: BookInput<S, O>,
@@ -126,25 +224,17 @@ export function useOrderBook<S extends string, O extends object, T>(
 ): T;
 export function useOrderBook<S extends string, O extends object, T>(
   input: BookInput<S, O>,
-  viewOptions: ViewOptions = {},
+  { levels, grouping }: ViewOptions = {},
   selector?: BookSelector<T>,
 ): T | OrderBookView {
-  const book = useBook(input);
-  const options = useShallow(viewOptions);
-  const read = useMemo(() => {
-    let previousSnapshot: BookSnapshot | undefined;
-    let result: T | OrderBookView;
-    return () => {
-      const snapshot = book.getSnapshot();
-      if (snapshot !== previousSnapshot) {
-        const view = book.getView(options);
-        result = selector ? selector(view, snapshot) : view;
-        previousSnapshot = snapshot;
-      }
-      return result;
-    };
-  }, [book, options, selector]);
-  return useSyncExternalStore(book.subscribe, read, read);
+  // A book stays one, whatever else somebody has attached to it.
+  const own = useOwnBook("getView" in input ? undefined : input);
+  const book = "getView" in input ? input : own!;
+  const [read, readOnServer] = useMemo(() => {
+    const options = { levels, grouping };
+    return [createReader(book, options, selector), createReader(unstarted, options, selector)];
+  }, [book, levels, grouping, selector]);
+  return useSyncExternalStore(book.subscribe, read, readOnServer);
 }
 
 /** One row of a ladder, ready to show.
@@ -200,7 +290,8 @@ function getRowProps(row: LadderRow): RowProps {
 function rows(
   view: OrderBookView,
   side: LadderRow["side"],
-  { formatPrice, formatSize }: LadderFormat,
+  formatPrice: LadderFormat["formatPrice"],
+  formatSize: LadderFormat["formatSize"],
 ): LadderRow[] {
   const levels = side === "bid" ? view.bids : view.asks;
   return levels.map((row) => ({
@@ -225,18 +316,17 @@ function rows(
  */
 export function useOrderBookLadder<S extends string, O extends object>(
   input: BookInput<S, O>,
-  options: ViewOptions & LadderFormat = {},
+  { formatPrice, formatSize, ...options }: ViewOptions & LadderFormat = {},
 ): LadderModel {
   const view = useOrderBook(input, options);
-  const format = useShallow(options);
   return useMemo(
     () => ({
       view,
-      bids: rows(view, "bid", format),
-      asks: rows(view, "ask", format),
+      bids: rows(view, "bid", formatPrice, formatSize),
+      asks: rows(view, "ask", formatPrice, formatSize),
       getRowProps,
     }),
-    [view, format],
+    [view, formatPrice, formatSize],
   );
 }
 
@@ -248,9 +338,9 @@ export interface LadderProps extends LadderFormat {
   /** What to show, from `useOrderBook` or `getView`. */
   readonly view: OrderBookView;
   /** Height of the rows of one side in CSS pixels, 320 by default. */
-  readonly height?: number;
+  readonly height?: number | undefined;
   /** Height of one row in CSS pixels, 28 by default. */
-  readonly rowHeight?: number;
+  readonly rowHeight?: number | undefined;
 }
 
 const Row = memo(
@@ -383,13 +473,16 @@ export function OrderBookLadder({
   view,
   height = 320,
   rowHeight = 28,
-  ...format
+  formatPrice,
+  formatSize,
 }: LadderProps): ReactElement {
   if (!(rowHeight > 0 && height > 0)) throw new RangeError("Expected positive row dimensions");
+  const bids = rows(view, "bid", formatPrice, formatSize);
+  const asks = rows(view, "ask", formatPrice, formatSize);
   return (
     <div className="db-ladder">
-      <Table label="Bids" items={rows(view, "bid", format)} height={height} rowHeight={rowHeight} />
-      <Table label="Asks" items={rows(view, "ask", format)} height={height} rowHeight={rowHeight} />
+      <Table label="Bids" items={bids} height={height} rowHeight={rowHeight} />
+      <Table label="Asks" items={asks} height={height} rowHeight={rowHeight} />
     </div>
   );
 }
@@ -402,7 +495,7 @@ export interface DepthChartProps {
   /** What to draw, from `useOrderBook` or `getView`. More levels show more of the market. */
   readonly view: OrderBookView;
   /** Height in CSS pixels, 180 by default. The width follows the container. */
-  readonly height?: number;
+  readonly height?: number | undefined;
 }
 
 function draw(canvas: HTMLCanvasElement, view: OrderBookView, height: number) {
@@ -496,17 +589,24 @@ export function DepthChart({ view, height = 180 }: DepthChartProps): ReactElemen
  * const props: SyncStatusBadgeProps = { status: book.getSnapshot().status };
  */
 export interface SyncStatusBadgeProps {
-  /** From `getSnapshot`, or from a hook that selects it. */
+  /** From `useOrderBookStatus`, or from `getSnapshot`. */
   readonly status: SyncStatus;
+  /** What to say about it. The name of the state by default. */
+  readonly children?: ReactNode;
 }
-/** The state of the book as a word. Screen readers announce it when it changes.
+/** The state of the book in a word, or in words of your own. Screen readers announce it when it
+ * changes.
  * @example
  * return <SyncStatusBadge status={status} />;
  */
-export function SyncStatusBadge({ status }: SyncStatusBadgeProps): ReactElement {
+export function SyncStatusBadge({ status, children }: SyncStatusBadgeProps): ReactElement {
   return (
-    <span className="db-status" role="status" data-state={status.state}>
-      {status.state}
+    <span
+      className={children === undefined ? "db-status db-state" : "db-status"}
+      role="status"
+      data-state={status.state}
+    >
+      {children ?? status.state}
     </span>
   );
 }

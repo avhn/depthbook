@@ -43,6 +43,12 @@ book.start();
 
 A symbol that is only known at runtime has to be uppercase and cast: `symbol.toUpperCase() as BinanceSymbol`. For a list of markets on different exchanges, use the type `OrderBookOptions[]`. It takes any text as a symbol, so a typo there shows up as `rejected` when the book runs.
 
+Three options work the same on every exchange:
+
+- `intervalMs`: call `update` listeners and components at most this often, not once per display frame. Only prices wait for it. A new status comes with the next frame, so prices never stay on screen after a failure.
+- `staleMs` (30000): how long silence is accepted. If the exchange answers but no level changes for this long, the book checks itself against a second connection, so a quiet market can have two for a moment.
+- `depthLimit`: use only this many levels per side.
+
 ## What you get back
 
 - `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null.
@@ -63,6 +69,8 @@ A symbol that is only known at runtime has to be uppercase and cast: `symbol.toU
 | `invalid`    | A message could not be read                                                | Reconnects by itself            |
 | `listener`   | One of your listeners threw                                                | Keeps running                   |
 
+The status stays `error` only after `rejected`. After every other failure it goes on to `resyncing` at once, so `status.state === "error"` is the right condition for a "Try again" button.
+
 In a browser, an unknown Binance symbol is `transport` instead of `rejected`, because Binance does not let web pages read its answer.
 
 `getView` throws at its caller, and the book keeps running: a `BookError` with the code `invalid` if `grouping` is not positive decimal text, a `RangeError` if `levels` is not a positive integer.
@@ -71,31 +79,48 @@ In a browser, an unknown Binance symbol is `transport` instead of `rejected`, be
 
 ```tsx
 "use client";
+import type { OrderBook } from "depthbook";
 import { coinbase } from "depthbook/coinbase";
-import { DepthChart, OrderBookLadder, useOrderBook } from "depthbook/react";
+import {
+  OrderBookLadder,
+  useOrderBook,
+  useOrderBookConnection,
+  useOrderBookStatus,
+} from "depthbook/react";
 import "depthbook/react/styles.css";
 
 export function Market() {
-  const view = useOrderBook({ adapter: coinbase, symbol: "BTC-USD" }, { levels: 25 });
+  const book = useOrderBookConnection({ adapter: coinbase, symbol: "BTC-USD" });
+  const status = useOrderBookStatus(book);
   return (
     <>
-      <DepthChart view={view} />
-      <OrderBookLadder view={view} />
+      {"error" in status && <p>{status.error.message}</p>}
+      {status.state === "error" && <button onClick={book.start}>Try again</button>}
+      <Ladder book={book} />
     </>
   );
 }
+
+function Ladder({ book }: { book: OrderBook }) {
+  return <OrderBookLadder view={useOrderBook(book, { levels: 25 })} />;
+}
 ```
 
-- Given options, a hook opens its own connection and closes it on unmount. Given a book, it only reads. Two hooks with options are two connections: to share one, create the book with `useMemo`, call `start` and `close` in an effect and pass the book to every hook. A "try again" button after `rejected` needs a book of your own too, for its `start`.
-- `useOrderBook(book, {}, (view, snapshot) => snapshot.status)` renders again only when the selected value has changed. Return a primitive or a stable object.
+- `useOrderBookConnection(options)` connects while the component is mounted and returns the book. It does not render when prices change. Inline options are fine, because they are compared by value.
+- `useOrderBookStatus(book)` renders when the status changes, not when prices do.
+- `useOrderBook(book, { levels, grouping })` returns the view. `useOrderBook(book, {}, (view) => view.mid)` renders only when the selected value has changed. Return a primitive or a stable object.
 - `useOrderBookLadder(book, { levels, grouping })` gives rows with `key`, `side`, `fraction` and display text for your own markup. It needs no DOM.
+- `createLadderFormat(view)` returns `formatPrice` and `formatSize`, which give every row the same number of decimals. Spread them on `OrderBookLadder` or pass them to `useOrderBookLadder`.
+- For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
 
 ## Common mistakes
 
 - Reading prices without checking for `live`, or keeping the last ones on screen while the book reconnects.
 - `grouping: 0.5`. It is text: `grouping: "0.5"`.
 - Adding reconnect, sequence or checksum logic around the book. The book does all three. Listen to `error` and `resync` to tell the user.
-- Calling `createOrderBook` while rendering without `useMemo`, which makes a new, empty book on every render.
+- Giving two hooks the same options. That opens two connections. Call `useOrderBookConnection` once and pass the book.
+- Calling `createOrderBook` inside a component. Use `useOrderBookConnection`.
+- Calling `createMockFeed` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
 - Using a formatted price as a React key. Use `row.key` or `row.price`.
 - Importing from `depthbook/dist`. Only the paths in this file are public.
 - Connecting to real exchanges in automated tests. Use `createMockFeed()` or `createReplay()` from `"depthbook/testing"`.

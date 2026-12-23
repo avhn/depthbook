@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createOrderBook, type SyncStatus, type Socket } from "depthbook";
 import { binance } from "depthbook/binance";
 import { createMockFeed, createReplay } from "depthbook/testing";
-import { clock, frame, setup } from "./helper.js";
+import { adapter, clock, frame, setup } from "./helper.js";
 
 function bridge(id: number) {
   const replay = createReplay({ lastUpdateId: id, bids: [["20", "1"]], asks: [] });
@@ -95,6 +95,86 @@ test("coalesces updates without delaying state, listeners can unsubscribe or fai
   send(frame(4));
   advance(16);
   expect(renders).toBe(1);
+});
+test("a new status comes with the next frame, however long the interval is", () => {
+  const { book, start, send, advance } = setup({ intervalMs: 1000 });
+  start();
+  send(frame(1));
+  advance(16);
+  const heard: string[] = [];
+  book.subscribe(() => {
+    heard.push(`${book.getSnapshot().status.state} ${book.getView().bids.length}`);
+  });
+  send(frame(2));
+  advance(500);
+  expect(heard).toEqual([]);
+  // The gap takes the prices away, so nobody should wait for the rest of the second.
+  send(frame(9));
+  advance(16);
+  expect(heard).toEqual(["resyncing 0"]);
+});
+test("prices after a new status wait for a whole interval", () => {
+  const { book, start, send, advance } = setup({ intervalMs: 1000 });
+  let updates = 0;
+  book.subscribe(() => {
+    updates++;
+  });
+  start();
+  send(frame(1));
+  advance(16);
+  expect(updates).toBe(1);
+  advance(484);
+  send(frame(2));
+  advance(999);
+  expect(updates).toBe(1);
+  advance(1);
+  expect(updates).toBe(2);
+});
+test("the interval still counts while a hidden tab has no frames", () => {
+  const { scheduler, advance } = clock();
+  const { book, start, send } = setup({
+    intervalMs: 1000,
+    scheduler: { ...scheduler, frame() {} },
+  });
+  let updates = 0;
+  book.subscribe(() => {
+    updates++;
+  });
+  start();
+  send(frame(1));
+  advance(1000);
+  expect(updates).toBe(1);
+  send(frame(2));
+  advance(999);
+  expect(updates).toBe(1);
+  advance(1);
+  expect(updates).toBe(2);
+});
+test("a frame that comes after the interval does not hurry the next prices", () => {
+  const { scheduler, advance } = clock();
+  const frames: (() => void)[] = [];
+  const { book, start, send } = setup({
+    intervalMs: 1000,
+    scheduler: { ...scheduler, frame: (run) => frames.push(run) },
+  });
+  let updates = 0;
+  book.subscribe(() => {
+    updates++;
+  });
+  start();
+  send(frame(1));
+  // The tab was hidden for a while, so its frame is late.
+  advance(1000);
+  expect(updates).toBe(1);
+  send(frame(2));
+  for (const run of frames.splice(0)) run();
+  expect(updates).toBe(1);
+  // A status in the same interval still gets a frame of its own.
+  send(frame(9));
+  for (const run of frames.splice(0)) run();
+  expect(updates).toBe(2);
+  advance(999);
+  expect(updates).toBe(2);
 });
 test("canceling twice leaves a listener alone that was added again", () => {
   const { book, start } = setup();
@@ -201,7 +281,7 @@ test("late socket callbacks and aborted REST completions cannot write into a new
   sockets[1]?.onerror?.();
   expect(book.getSnapshot().status.state).toBe("resyncing");
 });
-test("factory failures respect close from error listener and status callbacks", () => {
+test("factory failures respect close from error listener and status callbacks", async () => {
   const { book, advance, tasks } = setup({
     transport: {
       socket() {
@@ -211,15 +291,26 @@ test("factory failures respect close from error listener and status callbacks", 
   });
   book.on("error", () => book.close());
   book.start();
+  await Promise.resolve();
   advance(2000);
   expect(tasks.size).toBe(0);
   expect(book.getSnapshot().status.state).toBe("closed");
-  const other = setup();
+  let requests = 0;
+  const other = setup({
+    adapter: {
+      ...adapter,
+      connect(symbol) {
+        requests++;
+        return adapter.connect(symbol);
+      },
+    },
+  });
   other.book.on("status", (s) => {
     if (s.state === "connecting") other.book.close();
   });
   other.start();
   expect(other.book.getSnapshot().status.state).toBe("closed");
+  expect(requests).toBe(0);
 });
 test("offline mock enters live and exercises the actual gap path", async () => {
   const feed = createMockFeed(() => 0.5);

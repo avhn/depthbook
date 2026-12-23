@@ -6,20 +6,20 @@ import type { OrderBookView } from "./types.js";
  */
 export interface LadderFormat {
   /** Receives the price text of the view. Without it the text is shown unchanged. */
-  readonly formatPrice?: (price: string) => string;
+  readonly formatPrice?: ((price: string) => string) | undefined;
   /** Receives a size as text, or a running total as a number. */
-  readonly formatSize?: (quantity: string | number) => string;
+  readonly formatSize?: ((quantity: string | number) => string) | undefined;
 }
-/** How many decimal places to print, each from 0 to 100. One that you leave out is the largest
- * number of places in any row of the view.
+/** How many decimal places to print, each from 0 to 100. Leave one out to print as many as the
+ * rows of the view need, without the zeros that some exchanges append.
  * @example
  * const decimals: LadderDecimals = { price: 2, size: 5 };
  */
 export interface LadderDecimals {
   /** Places for prices. */
-  readonly price?: number;
+  readonly price?: number | undefined;
   /** Places for sizes and totals. */
-  readonly size?: number;
+  readonly size?: number | undefined;
 }
 
 function places(view: OrderBookView, field: "price" | "size", digits: number | undefined) {
@@ -34,7 +34,10 @@ function places(view: OrderBookView, field: "price" | "size", digits: number | u
     for (const row of side) {
       const text = row[field];
       const dot = text.indexOf(".");
-      if (dot !== -1) maxPlaces = Math.max(maxPlaces, text.length - dot - 1);
+      if (dot === -1) continue;
+      let end = text.length;
+      while (text[end - 1] === "0" && end - dot - 1 > maxPlaces) end--;
+      maxPlaces = Math.max(maxPlaces, end - dot - 1);
     }
   }
   return maxPlaces;
@@ -62,7 +65,10 @@ function fixed(value: string | number, digits: number) {
 export function createLadderFormat(
   view: OrderBookView,
   decimals: LadderDecimals = {},
-): Required<LadderFormat> {
+): {
+  readonly formatPrice: (price: string) => string;
+  readonly formatSize: (quantity: string | number) => string;
+} {
   const pricePlaces = places(view, "price", decimals.price);
   const sizePlaces = places(view, "size", decimals.size);
   return {

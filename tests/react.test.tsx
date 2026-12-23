@@ -38,7 +38,7 @@ test("selector suppresses renders while mid stays unchanged and leaves borrowed 
   hook.unmount();
   expect(book.getSnapshot().status.state).toBe("live");
 });
-test("options hook owns its socket, reuses inline literals and disposes on symbol changes", () => {
+test("options hook owns its socket, reuses inline literals and disposes on symbol changes", async () => {
   const time = clock(),
     replay = createReplay();
   let sockets = 0,
@@ -69,6 +69,7 @@ test("options hook owns its socket, reuses inline literals and disposes on symbo
   expect(closed).toBe(1);
   expect(sockets).toBe(2);
   hook.unmount();
+  await act(async () => {});
   expect(closed).toBe(2);
 });
 test("headless rows expose stable price identities and prop getters", () => {

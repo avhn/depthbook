@@ -1,4 +1,4 @@
-import { test, expectTypeOf } from "bun:test";
+import { expect, expectTypeOf, test } from "bun:test";
 import {
   createOrderBook,
   defineAdapter,
@@ -83,6 +83,30 @@ test("markets of different exchanges fit in one list or prop", () => {
   expectTypeOf(markets.map((market) => createOrderBook(market))).toEqualTypeOf<OrderBook[]>();
   expectTypeOf(markets[0]!).toExtend<BookInput>();
   expectTypeOf(createOrderBook(markets[0]!)).toExtend<BookInput>();
+  // An app can pass on settings that nobody has chosen, even with exactOptionalPropertyTypes.
+  const chosen: { limit?: 100 | 500; grouping?: string; staleMs?: number } = {};
+  const { limit, grouping, staleMs } = chosen;
+  const book = createOrderBook({
+    adapter: binance,
+    symbol: "BTCUSDT",
+    adapterOptions: { limit },
+    staleMs,
+  });
+  expect(book.getView({ levels: undefined, grouping }).bids).toEqual([]);
+  // So can somebody who describes a feed.
+  const described: { ping?: string; feedDepth?: number; prevSeq?: number } = {};
+  const { ping, feedDepth, prevSeq } = described;
+  const own = defineAdapter({
+    name: "Own",
+    feedDepth,
+    sequence: () => "apply",
+    connect: () => ({
+      url: "wss://feed.example.com",
+      ping,
+      parse: () => [{ kind: "snapshot", seq: 1, prevSeq, ts: 1, bids: [], asks: [] }],
+    }),
+  });
+  expect(createOrderBook({ adapter: own, symbol: "ANY" }).getSnapshot().version).toBe(0);
   // Without options there is nothing to disagree about, so the list needs no annotation.
   const plain = [
     { adapter: binance, symbol: "BTCUSDT" },

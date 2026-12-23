@@ -129,7 +129,28 @@ test("Coinbase counts a subscription notice without details as no refusal", () =
     expect(feed.parse(JSON.stringify({ ...notice, events }))).toEqual([]);
 });
 
-test("symbols and options that cannot work are refused before connecting", () => {
+test("somebody who listens right after start() hears why it could not connect", async () => {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { book } = session({ adapter: binance, symbol: "btcusdt" });
+    const errors: string[] = [];
+    book.start();
+    expect(book.getSnapshot().status.state).toBe("connecting");
+    book.on("error", ({ code }) => errors.push(code));
+    await Promise.resolve();
+    expect(errors).toEqual(["rejected"]);
+    expect(log).not.toHaveBeenCalled();
+    // Closing in the meantime calls it off.
+    book.start();
+    book.close();
+    await Promise.resolve();
+    expect(errors).toEqual(["rejected"]);
+    expect(book.getSnapshot().status.state).toBe("closed");
+  } finally {
+    log.mockRestore();
+  }
+});
+test("symbols and options that cannot work are refused before connecting", async () => {
   const log = spyOn(console, "error").mockImplementation(() => {});
   try {
     for (const [market, message] of [
@@ -148,6 +169,7 @@ test("symbols and options that cannot work are refused before connecting", () =>
     ] as [OrderBookOptions, string][]) {
       const { book, sockets } = session(market);
       book.start();
+      await Promise.resolve();
       expect(book.getSnapshot().status).toMatchObject({
         state: "error",
         error: {

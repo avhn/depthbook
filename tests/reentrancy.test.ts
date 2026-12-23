@@ -139,7 +139,7 @@ test("throwing cancellation reports an error without restoring live data", () =>
   expect(errors).toEqual(["transport:closed:0"]);
 });
 
-test("an error that closes the book when it is read does not bring the book back", () => {
+test("an error that closes the book when it is read does not bring the book back", async () => {
   const { book, tasks, advance } = setup({
     adapter: {
       ...adapter,
@@ -154,9 +154,74 @@ test("an error that closes the book when it is read does not bring the book back
     },
   });
   book.start();
+  await Promise.resolve();
   advance(16);
   expect(book.getSnapshot().status.state).toBe("closed");
   expect(tasks.size).toBe(0);
+});
+
+test("reading the error of a connection that is gone does not touch the next one", async () => {
+  let attempts = 0;
+  const { book } = setup({
+    adapter: {
+      ...adapter,
+      connect(symbol) {
+        if (attempts++) return adapter.connect(symbol);
+        // oxlint-disable-next-line no-throw-literal
+        throw { toString: () => (book.close(), "Offline") };
+      },
+    },
+  });
+  book.start();
+  book.close();
+  book.start();
+  await Promise.resolve();
+  expect(attempts).toBe(2);
+  expect(book.getSnapshot().status.state).toBe("connecting");
+});
+
+test("a scheduler that closes the book while it cancels causes one update", () => {
+  const time = clock();
+  const { book, send, open } = setup({
+    intervalMs: 100,
+    scheduler: {
+      ...time.scheduler,
+      after(ms, run) {
+        const cancel = time.scheduler.after(ms, run);
+        return () => {
+          cancel();
+          if (ms === 100) book.close();
+        };
+      },
+    },
+  });
+  const heard: string[] = [];
+  book.subscribe(() => {
+    heard.push(book.getSnapshot().status.state);
+  });
+  book.start();
+  open();
+  send(frame(1));
+  time.advance(1000);
+  expect(heard).toEqual(["closed"]);
+});
+
+test("a frame that passes while the socket closes is not followed by a second update", () => {
+  const time = clock();
+  const book = createOrderBook({
+    adapter,
+    symbol: "X",
+    transport: { socket: () => ({ ...socket(), close: () => time.advance(16) }) },
+    scheduler: time.scheduler,
+  });
+  const heard: string[] = [];
+  book.subscribe(() => {
+    heard.push(book.getSnapshot().status.state);
+  });
+  book.start();
+  book.close();
+  time.advance(1000);
+  expect(heard).toEqual(["closed"]);
 });
 
 test("a nested close supersedes resyncing for remaining listeners", () => {

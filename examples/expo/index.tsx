@@ -1,6 +1,11 @@
-import { useOrderBook, useOrderBookLadder, type LadderRow } from "depthbook/react";
+import {
+  useOrderBookConnection,
+  useOrderBookLadder,
+  useOrderBookStatus,
+  type LadderRow,
+} from "depthbook/react";
 import { registerRootComponent } from "expo";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppState, FlatList, Pressable, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { markets } from "./markets";
@@ -50,21 +55,16 @@ function Side({ title, rows }: { title: string; rows: readonly LadderRow[] }) {
 
 function App() {
   const [market, setMarket] = useState(markets[0]);
-  const book = useMemo(() => market.create(), [market]);
+  const book = useOrderBookConnection(market.options);
   useEffect(() => {
-    // Both hooks borrow this book. Only the foreground screen owns a connection.
-    function sync(state: string | null | undefined) {
+    // The system cuts sockets in the background, so close the book there and start it again later.
+    const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") book.start();
-      else book.close();
-    }
-    const listener = AppState.addEventListener("change", sync);
-    sync(AppState.currentState);
-    return () => {
-      listener.remove();
-      book.close();
-    };
+      if (state === "background") book.close();
+    });
+    return () => listener.remove();
   }, [book]);
-  const status = useOrderBook(book, projection, (_, snapshot) => snapshot.status);
+  const status = useOrderBookStatus(book);
   const { view, bids, asks } = useOrderBookLadder(book, projection);
 
   return (
@@ -72,7 +72,7 @@ function App() {
       <StatusBar barStyle="light-content" />
       <SafeAreaView style={styles.screen}>
         <View style={styles.summary}>
-          <Text style={styles.title}>{market.symbol === "MOCK" ? "Simulated" : market.symbol}</Text>
+          <Text style={styles.title}>{market.name === "Mock" ? "Simulated" : market.options.symbol}</Text>
           <Text
             accessibilityLiveRegion="polite"
             style={[styles.pill, status.state === "live" && styles.live]}
