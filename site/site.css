@@ -77,9 +77,11 @@ nav,
   align-items: center;
 }
 header .wrap {
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 16px;
-  height: 60px;
+  gap: 4px 16px;
+  min-height: 60px;
+  padding-block: 10px;
 }
 .wordmark {
   gap: 9px;
@@ -92,7 +94,7 @@ nav a {
   text-decoration: none;
 }
 nav {
-  gap: 24px;
+  gap: clamp(16px, 5vw, 24px);
   font-size: 15px;
 }
 

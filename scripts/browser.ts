@@ -103,6 +103,14 @@ async function checkLayout(page: Page) {
 /** Open every document from the list at its side, on a phone and on a large screen. */
 async function checkDocuments(browser: Browser) {
   const page = await openPage(browser);
+  // Other systems have wider letters.
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = "body, code { letter-spacing: 0.1em }";
+      document.head.append(style);
+    });
+  });
   await page.goto(site.url);
   await page.getByRole("link", { name: "Guide" }).click();
   const list = page.getByRole("navigation", { name: "Documentation" }).getByRole("link");
