@@ -9,21 +9,18 @@ export interface Choice {
   readonly isSelecting?: boolean;
 }
 
-/** The smallest file that shows the book on the page. A test compiles it for every exchange. */
+/** The smallest file that shows the book on the page. A test compiles it for every exchange. The
+ * lines are short enough for a phone. */
 export function snippet({ exchange, symbol, grouping, isStacked, isSelecting }: Choice) {
   const name = exchange?.toLowerCase();
   const source = name
     ? `import { ${name} } from "depthbook/${name}";`
-    : `import { createDemoMarket } from "depthbook/testing";`;
+    : `import {\n  createDemoMarket,\n} from "depthbook/testing";`;
   const market = name ? `{ adapter: ${name}, symbol: ${JSON.stringify(symbol)} }` : "demo.options";
   const props = ["view={view}"];
   if (isStacked) props.push('layout="stacked"');
   if (isSelecting) props.push("onSelectLevel={console.log}");
   props.push("{...format}");
-  const ladder =
-    props.length === 2
-      ? `<OrderBookLadder ${props.join(" ")} />`
-      : `(\n    <OrderBookLadder\n      ${props.join("\n      ")}\n    />\n  )`;
   return `${source}
 import {
   createLadderFormat,
@@ -38,7 +35,11 @@ export function Market() {
     { levels: 50${grouping ? `, grouping: "${grouping}"` : ""} },
   );
   const format = createLadderFormat(view);
-  return ${ladder};
+  return (
+    <OrderBookLadder
+      ${props.join("\n      ")}
+    />
+  );
 }
 `;
 }

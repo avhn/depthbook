@@ -223,9 +223,11 @@ button:disabled {
   font-size: 14px;
   line-height: 20px;
 }
+/* In place of the curve, which a phone still shows without scrolling. */
 .empty {
   position: absolute;
-  inset: 200px 0 0;
+  inset: 21px 0 auto;
+  height: 138px;
   display: grid;
   place-items: center;
   font-size: 15px;
@@ -245,6 +247,12 @@ button:disabled {
 }
 .code h2 + pre {
   margin-top: 4px;
+}
+@media (max-width: 480px) {
+  /* The longest line fits: import { coinbase } from "depthbook/coinbase"; */
+  .code pre {
+    font-size: 11.5px;
+  }
 }
 pre {
   width: 100%;

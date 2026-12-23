@@ -122,7 +122,7 @@ async function checkLayout(page: Page) {
     check(needed <= width, `The page needs ${needed} px in a window of ${width} px`);
     const code = page.locator("pre").last();
     const isScrolling = await code.evaluate((pre) => pre.scrollWidth > pre.clientWidth);
-    check(isScrolling === width < 400, `Unexpected width of the code in ${width} px`);
+    check(isScrolling === width < 390, `Unexpected width of the code in ${width} px`);
   }
   // A flex container shrinks its children to their content, here to the column titles.
   const ladder = page.locator(".db-ladder").first();
