@@ -39,6 +39,7 @@
     "docs",
     "llms.txt"
   ],
+  "bin": "./dist/cli.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {

@@ -280,7 +280,7 @@ export function Depth({
 }
 
 function print(price: number | null) {
-  // Ten places are more than any price has, and hide what floating point adds to a difference.
+  // In plain digits, because a small number would print as 1e-7.
   return price?.toFixed(10).replace(/\.?0+$/, "");
 }
 

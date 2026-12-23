@@ -1,20 +1,26 @@
 // Minified and gzipped size of every entry, with the internals it imports but without React.
 // Fails when one outgrows its budget or when the README says something else.
+import { resolve } from "node:path";
+
 const budgets = {
-  index: 6000,
+  index: 6700,
+  createOrderBook: 6100,
   binance: 1600,
   okx: 1900,
   coinbase: 1600,
   kraken: 1900,
   bybit: 1600,
   testing: 2200,
-  react: 8900,
+  react: 9000,
 };
 type Entry = keyof typeof budgets;
 
 async function measure(entry: Entry) {
+  // Not a file, but what a bundler makes of an app that imports nothing else.
+  const app = resolve("dist/createOrderBook.js");
   const build = await Bun.build({
-    entrypoints: [`dist/${entry}.js`],
+    entrypoints: [resolve(`dist/${entry}.js`)],
+    files: { [app]: `import { createOrderBook } from "./index.js"; console.log(createOrderBook);` },
     target: "browser",
     minify: true,
     external: ["react", "react/jsx-runtime"],
@@ -41,6 +47,7 @@ const readme = await Bun.file("README.md").text();
 const claims: [RegExp, ...number[]][] = [
   [/badge\/core-([\d.]+)%20kB/, sizes.index],
   [/^\| `depthbook` +\| +([\d.]+) kB/m, sizes.index],
+  [/imports only `createOrderBook` gets ([\d.]+) kB/, sizes.createOrderBook],
   [
     /^\| One exchange +\| +([\d.]+) to ([\d.]+) kB/m,
     Math.min(...exchanges),

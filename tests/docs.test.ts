@@ -34,7 +34,7 @@ test("every recipe is a file that CI compiles", async () => {
 
 test("the quick starts in the README are the checked examples", async () => {
   const readme = await read("README.md");
-  for (const example of ["top.ts", "ladder.tsx"]) {
+  for (const example of ["top.ts", "follow.ts", "ladder.tsx", "book.ts"]) {
     expect(readme).toContain(`\n${(await read(`examples/${example}`)).trim()}\n`);
   }
 });

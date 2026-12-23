@@ -54,7 +54,9 @@ try {
     }),
   );
   await $`cp bunfig.toml ${app}/ && mkdir ${app}/tests ${app}/examples`.cwd(root);
-  await $`cp -R examples/recipes examples/ladder.tsx examples/top.ts ${app}/examples/`.cwd(root);
+  await $`cp -R examples/recipes examples/ladder.tsx examples/top.ts examples/follow.ts examples/book.ts ${app}/examples/`.cwd(
+    root,
+  );
   await $`cp tests/helper.ts tests/setup.ts ${app}/tests/`.cwd(root);
   await $`cp ${[...new Bun.Glob("tests/*.test.tsx").scanSync(root)]} ${app}/tests/`.cwd(root);
 

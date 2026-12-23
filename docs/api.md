@@ -2,7 +2,7 @@
 
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.
 
-- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
+- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
 - `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
 - `depthbook/okx`: [`okx`](#okx), [`okxChecksum`](#okxchecksum), [`OkxSymbol`](#okxsymbol)
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
@@ -53,6 +53,125 @@ const custom = defineAdapter({
   }),
   sequence: (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap"),
 });
+```
+
+### `readOrderBook`
+
+Read the order book of a market once. It connects, waits until the book is live and disconnects. An attempt that fails is repeated until the time is up. Then the promise rejects with a `BookError` that has the code `timeout` and the last failure, if there was one, as its `cause`. If the exchange does not know the symbol, it rejects at once, with the code `rejected`. A market without orders is live too, and then both sides are empty.
+
+A Node.js script ends when the exchange has confirmed the end of the connection. Binance can take ten seconds for that, so call `process.exit()` if you cannot wait.
+
+Every call opens a connection of its own. To read the same market again and again, keep a book from `createOrderBook`, or loop over `streamOrderBook`.
+
+```ts
+function readOrderBook<S extends string, O extends object = Record<string, never>>(
+  options: OrderBookOptions<S, O>,
+  reading?: ReadOptions,
+): Promise<OrderBookReading>;
+```
+
+Example:
+
+```ts
+const market = { adapter: binance, symbol: "BTCUSDT" } as const;
+const { bids, asks } = await readOrderBook(market, { levels: 1 });
+console.log(bids[0]?.price, asks[0]?.price);
+```
+
+### `streamOrderBook`
+
+Follow the order book of a market in a `for await` loop. It connects when the loop begins and disconnects when the loop ends, for whatever reason.
+
+Every turn gets the newest state. What changes while the loop is busy is combined into the next turn, so nothing piles up. A loop that waits is woken for new prices at most once per display frame (16 ms outside of a browser) or `intervalMs`, and for a failure at once. That turn has no prices, and its `error` says why. The loop goes on as soon as the book is back. Of all failures, only `rejected` is thrown. To hear about every failure, even one that is over before the loop asks again, use the `error` event of `createOrderBook`.
+
+```ts
+function streamOrderBook<S extends string, O extends object = Record<string, never>>(
+  options: OrderBookOptions<S, O>,
+  reading?: StreamOptions,
+): AsyncIterable<StreamedOrderBook>;
+```
+
+Example:
+
+```ts
+const market = { adapter: kraken, symbol: "BTC/USD", intervalMs: 1000 } as const;
+for await (const { error, bids, asks } of streamOrderBook(market, { levels: 1 })) {
+  if (error) console.warn(error.message);
+  else console.log(bids[0]?.price, asks[0]?.price);
+}
+```
+
+### `ReadOptions`
+
+What to read, and how long to try.
+
+```ts
+interface ReadOptions extends ViewOptions {
+  /** Give up after this many milliseconds, 10000 by default. Binance can take a few seconds. */
+  readonly timeoutMs?: number;
+  /** Give up when this is aborted. The promise then rejects with its reason, like `fetch`. */
+  readonly signal?: AbortSignal;
+}
+```
+
+Example:
+
+```ts
+const options: ReadOptions = { levels: 5, timeoutMs: 3000 };
+```
+
+### `StreamOptions`
+
+What to follow, and for how long.
+
+```ts
+interface StreamOptions extends ViewOptions {
+  /** End the loop when this is aborted. The loop then throws the signal's reason. */
+  readonly signal?: AbortSignal;
+}
+```
+
+Example:
+
+```ts
+const options: StreamOptions = { levels: 1, signal: AbortSignal.timeout(60_000) };
+```
+
+### `OrderBookReading`
+
+The prices of a live book, and the time they belong to.
+
+```ts
+interface OrderBookReading extends OrderBookView {
+  /** Exchange time of the last message in Unix milliseconds. Binance sends none with a snapshot,
+   * so the first reading can have the time of arrival instead. */
+  readonly ts: number;
+}
+```
+
+Example:
+
+```ts
+const { mid, ts } = await readOrderBook({ adapter: okx, symbol: "BTC-USDT" });
+console.log(new Date(ts).toISOString(), mid);
+```
+
+### `StreamedOrderBook`
+
+One turn of a loop over `streamOrderBook`: prices, or the reason why there are none.
+
+```ts
+type StreamedOrderBook =
+  | (OrderBookReading & { readonly error: null })
+  | (OrderBookView & { readonly ts: null; readonly error: BookError });
+```
+
+Example:
+
+```ts
+function print({ error, bids }: StreamedOrderBook) {
+  console.log(error ? error.message : bids[0]?.price);
+}
 ```
 
 ### `OrderBookOptions`
@@ -159,7 +278,7 @@ const view = book.getView({ levels: 20, grouping: "0.05" });
 
 ### `OrderBookView`
 
-Both sides of the book, best price first. Empty unless the book is live.
+Both sides of the book, best price first. Empty unless the book is live. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. The midpoint can have one decimal more than the prices.
 
 ```ts
 interface OrderBookView {
@@ -171,8 +290,7 @@ interface OrderBookView {
   readonly maxTotal: number;
   /** Midpoint of the best quotes before grouping, or null when a side is empty. */
   readonly mid: number | null;
-  /** Best ask minus best bid before grouping, or null when a side is empty. This is a
-   * floating point difference: round it before you print it. */
+  /** Best ask minus best bid before grouping, or null when a side is empty. */
   readonly spread: number | null;
   /** Bids minus asks as a share of both, over the rows in this view: 1 is only bids, -1 only
    * asks. */
@@ -184,7 +302,7 @@ Example:
 
 ```ts
 const { bids, asks, spread } = book.getView();
-console.log(bids[0]?.price, asks[0]?.price, spread?.toFixed(2));
+console.log(bids[0]?.price, asks[0]?.price, spread);
 ```
 
 ### `PriceLevel`
@@ -344,9 +462,11 @@ Why a connection or an update failed.
 - `invalid`: a message or a price cannot be read safely.
 - `rejected`: the exchange refuses this symbol, the adapter refuses these options, or this runtime lacks something the book needs. The book stops until you call `start()` again. Every other failed connection is retried.
 - `listener`: one of your listeners threw. The book keeps running.
+- `timeout`: `readOrderBook` got no prices in time. A book never has this code.
 
 ```ts
-type ErrorCode = "gap" | "checksum" | "transport" | "stale" | "invalid" | "rejected" | "listener";
+type ErrorCode =
+  "gap" | "checksum" | "transport" | "stale" | "invalid" | "rejected" | "listener" | "timeout";
 ```
 
 Example:
@@ -383,7 +503,8 @@ interface Adapter<S extends string = string, O extends object = object> {
   /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
-   * compared with the `checksum` of a frame. While this runs, `getView` returns no prices. */
+   * compared with the `checksum` of a frame. While this runs, `getView` does not show the
+   * levels that are being checked. */
   readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
   /** Levels per side that the exchange keeps up to date.
    * @deprecated Return it from `connect` as `depth`. This one will be gone in 0.6.0. */

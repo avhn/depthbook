@@ -4,7 +4,7 @@
 
 depthbook follows semantic versioning. Before 1.0 a minor release can break something, and a patch release cannot. The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it.
 
-The public API is what the [API reference](api.md) lists: the names, their types and behavior, the events and the CSS variables. Everything else can change in any release, for example the files inside `dist`, the HTML and class names of the components, the prices of the simulated market and the wording of error messages. A correction can also make the library refuse data that it used to accept.
+The public API is what the [API reference](api.md) lists: the names, their types and behavior, the events and the CSS variables. The options, the exit codes and the JSON of the command line belong to it too, but not its text. Everything else can change in any release, for example the files inside `dist`, the HTML and class names of the components, the prices of the simulated market and the wording of error messages. A correction can also make the library refuse data that it used to accept.
 
 A name that is going away is marked `@deprecated` first and stays for at least one more minor release. Security problems and changes at an exchange can make that impossible.
 

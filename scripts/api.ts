@@ -8,7 +8,7 @@ const introduction = `# API reference
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.`;
 
 const sections = [
-  { path: "depthbook", files: ["index.ts", "types.ts"] },
+  { path: "depthbook", files: ["connection.ts", "read.ts", "types.ts"] },
   { path: "depthbook/binance", files: ["binance.ts"] },
   { path: "depthbook/okx", files: ["okx.ts"] },
   { path: "depthbook/coinbase", files: ["coinbase.ts"] },
@@ -66,12 +66,16 @@ function declaration(code: string) {
   }
   // An object that is returned also begins with a brace, but after a colon.
   const signature = code.slice(0, code.search(/(?<=^\S.*)(?<!:)(?: \{|;)$/m));
-  return `${signature.replace(/\(\{[^}]*\}: /, "(props: ")};`;
+  // The names inside of a parameter are up to the function.
+  return `${signature
+    .replace(/^async /, "")
+    .replace(/\(\{[^}]*\}: /, "(props: ")
+    .replace(/\{[^}]*\}: (\w+) = \{\}/, "reading?: $1")};`;
 }
 
 function entriesOf(source: string): Entry[] {
   const documented =
-    /^\/\*\*((?:(?!\*\/)[^])*)\*\/\n(?:\/\/.*\n)*export (?=(?:interface|class|type|function|const) (\w+))/gm;
+    /^\/\*\*((?:(?!\*\/)[^])*)\*\/\n(?:\/\/.*\n)*export (?=(?:interface|class|type|(?:async )?function|const) (\w+))/gm;
   const entries = [...source.matchAll(documented)].map((match) => {
     const comment = match[1]!.replace(/^ \* ?/gm, "").trim();
     const [text = "", example = ""] = comment.split("\n@example\n");
@@ -84,7 +88,7 @@ function entriesOf(source: string): Entry[] {
     };
   });
   for (const [, name] of source.matchAll(
-    /^export (?:interface|class|type|function|const) (\w+)/gm,
+    /^export (?:interface|class|type|(?:async )?function|const) (\w+)/gm,
   )) {
     const entry = entries.find((candidate) => candidate.name === name);
     if (!entry?.example) throw new Error(`${name} needs a doc comment with an @example`);
@@ -164,7 +168,10 @@ export async function examples() {
   });
   const functions = loaded
     .flatMap(({ entries }) => entries)
-    .map(({ name, example }, index) => `export function use${name}${index}() {\n${example}\n}`);
+    .map(({ name, example }, index) => {
+      const start = /\bawait\b/.test(example) ? "async function" : "function";
+      return `export ${start} use${name}${index}() {\n${example}\n}`;
+    });
   return [`import { useEffect } from "react";`, ...imports, context, ...functions].join("\n");
 }
 

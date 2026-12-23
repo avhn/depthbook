@@ -75,10 +75,12 @@ export interface ViewOptions {
    * of the book is left out, so a very large step can leave no rows. Ungrouped by default. */
   readonly grouping?: string | undefined;
 }
-/** Both sides of the book, best price first. Empty unless the book is live.
+/** Both sides of the book, best price first. Empty unless the book is live. Totals, spread and
+ * midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not
+ * 0.09999999999854481. The midpoint can have one decimal more than the prices.
  * @example
  * const { bids, asks, spread } = book.getView();
- * console.log(bids[0]?.price, asks[0]?.price, spread?.toFixed(2));
+ * console.log(bids[0]?.price, asks[0]?.price, spread);
  */
 export interface OrderBookView {
   /** Buy orders, highest price first. */
@@ -89,8 +91,7 @@ export interface OrderBookView {
   readonly maxTotal: number;
   /** Midpoint of the best quotes before grouping, or null when a side is empty. */
   readonly mid: number | null;
-  /** Best ask minus best bid before grouping, or null when a side is empty. This is a
-   * floating point difference: round it before you print it. */
+  /** Best ask minus best bid before grouping, or null when a side is empty. */
   readonly spread: number | null;
   /** Bids minus asks as a share of both, over the rows in this view: 1 is only bids, -1 only
    * asks. */
@@ -218,11 +219,12 @@ export class BookError extends Error {
  *   runtime lacks something the book needs. The book stops until you call `start()` again.
  *   Every other failed connection is retried.
  * - `listener`: one of your listeners threw. The book keeps running.
+ * - `timeout`: `readOrderBook` got no prices in time. A book never has this code.
  * @example
  * const expected: ErrorCode[] = ["gap", "stale", "transport"];
  */
 export type ErrorCode =
-  "gap" | "checksum" | "transport" | "stale" | "invalid" | "rejected" | "listener";
+  "gap" | "checksum" | "transport" | "stale" | "invalid" | "rejected" | "listener" | "timeout";
 /** Stops a timer or removes a listener. Calling it again does nothing.
  * @example
  * const stop: Cancel = book.on("status", ({ state }) => console.log(state));
@@ -243,7 +245,8 @@ export interface Adapter<S extends string = string, O extends object = object> {
   /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
-   * compared with the `checksum` of a frame. While this runs, `getView` returns no prices. */
+   * compared with the `checksum` of a frame. While this runs, `getView` does not show the
+   * levels that are being checked. */
   readonly checksum?: ((bids: readonly Level[], asks: readonly Level[]) => number) | undefined;
   /** Levels per side that the exchange keeps up to date.
    * @deprecated Return it from `connect` as `depth`. This one will be gone in 0.6.0. */

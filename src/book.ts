@@ -111,7 +111,7 @@ class Side {
   }
 
   best() {
-    return this.keys[0];
+    return this.rows.get(this.keys[0]!)?.[0];
   }
 
   // The last price that is known when a view uses this many levels.
@@ -125,10 +125,29 @@ class Side {
   }
 }
 
+function placesOf(text: string) {
+  const dot = text.indexOf(".");
+  return dot < 0 ? 0 : text.length - dot - 1;
+}
+
+// The decimals that count. Binance writes 2.5 as 2.50000000.
+function usedPlacesOf(text: string) {
+  let end = text.length;
+  while (text.charCodeAt(end - 1) === 48) end--;
+  return Math.max(0, placesOf(text) - text.length + end);
+}
+
+// As a number, 0.1 + 0.2 is 0.30000000000000004. Up to 15 digits, rounding gives the exact sum.
+// Beyond them it would only add another error, and small sizes could stop to count.
+function tidy(value: number, places: number) {
+  const unit = 10 ** places;
+  const units = Math.round(value * unit);
+  return units < 1e15 ? units / unit : value;
+}
+
 // Integer decimal arithmetic only on grouped paths. Retain the finest size scale per bucket.
 function parts(value: string): [units: bigint, places: number] {
-  const dot = value.indexOf(".");
-  return [BigInt(value.replace(".", "")), dot < 0 ? 0 : value.length - dot - 1];
+  return [BigInt(value.replace(".", "")), placesOf(value)];
 }
 
 function scale(value: bigint, places: number) {
@@ -184,10 +203,12 @@ function project(
   const end = side.end(depth);
   const rows: PriceLevel[] = [];
   let total = 0;
+  let places = 0;
   for (const [price, size] of projected) {
     // This group goes on where the known levels end, so its size would be too small.
     if ((Number(price) - end) * (isAsk ? 1 : -1) > 0) break;
-    total += Number(size);
+    places = Math.max(places, usedPlacesOf(size));
+    total = tidy(total + Number(size), places);
     rows.push({ price, size, total });
     if (rows.length === levels) break;
   }
@@ -263,7 +284,17 @@ export class Book {
     const bestAsk = this.asks.best();
     // Every empty view is the same object, so nothing piles up in a book that stays empty.
     if (bestBid === undefined && bestAsk === undefined) return emptyView;
-    const hasBothSides = bestBid !== undefined && bestAsk !== undefined;
+    let mid = null;
+    let spread = null;
+    if (bestBid !== undefined && bestAsk !== undefined) {
+      const [bidUnits, bidPlaces] = parts(bestBid);
+      const [askUnits, askPlaces] = parts(bestAsk);
+      const places = Math.max(bidPlaces, askPlaces);
+      const bid = scale(bidUnits, places - bidPlaces);
+      const ask = scale(askUnits, places - askPlaces);
+      mid = Number(`${(bid + ask) * 5n}e-${places + 1}`);
+      spread = Number(`${ask - bid}e-${places}`);
+    }
     const bids = project(this.bids, this.limit, levels, grouping, false);
     const asks = project(this.asks, this.limit, levels, grouping, true);
     const sum = bids.total + asks.total;
@@ -271,8 +302,8 @@ export class Book {
       bids: bids.rows,
       asks: asks.rows,
       maxTotal: Math.max(bids.total, asks.total),
-      mid: hasBothSides ? (bestBid + bestAsk) / 2 : null,
-      spread: hasBothSides ? bestAsk - bestBid : null,
+      mid,
+      spread,
       imbalance: sum ? (bids.total - asks.total) / sum : 0,
     };
     this.views.set(key, view);

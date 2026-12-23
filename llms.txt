@@ -4,16 +4,54 @@
 
 An order book arrives as one snapshot followed by changes. depthbook checks every message by the rules of its exchange, hides all prices once it finds something missing, reconnects and rebuilds the book. You do not write any of that.
 
-## Use the simulated market unless live prices are needed
+## Choose by what you are writing
+
+| Task                                                      | Use                                                           |
+| --------------------------------------------------------- | ------------------------------------------------------------- |
+| See what a market looks like, without writing code        | `npx depthbook kraken BTC/USD --json --levels 5`              |
+| Prices once: a script, a cron job, a check                | `await readOrderBook(market, { levels })`                     |
+| Prices as they change: a worker, a logger, an alert       | `for await (const turn of streamOrderBook(market, { levels }))` |
+| Prices for every request to a server                      | One `createOrderBook` for the whole process                   |
+| React                                                     | The hooks from `depthbook/react`                              |
+| Tests, and whenever live prices are not needed            | Any of these with `createMockFeed().options` as the market    |
+
+`market` is an adapter and a symbol: `{ adapter: okx, symbol: "BTC-USDT" }`. In a variable of its own, it needs `as const` or the type `OrderBookOptions`.
 
 ```ts
-import { createOrderBook } from "depthbook";
+import { readOrderBook, streamOrderBook } from "depthbook";
+import { okx } from "depthbook/okx";
+
+// Connects, waits until the book is live, disconnects. Rejects if that takes longer than 10 seconds
+// (`timeoutMs`), or at once with the code `rejected` if the exchange does not know the symbol.
+const { bids, asks, ts } = await readOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 5 });
+console.log(new Date(ts), bids[0]?.price, asks[0]?.price);
+
+// There is a turn whenever the book has changed, at most every 16 ms (in a browser, once per
+// frame). With `intervalMs: 1000` next to the symbol, it is once per second. A failure, and the
+// first prices after it, do not wait for that. Each turn has the newest state, so a slow loop
+// skips what is over. `break` disconnects.
+// After a failure there is one turn with `error` and no prices, and the loop goes on by itself.
+// A slow loop skips a failure that is over. The `error` event of `createOrderBook` skips none.
+// Only `rejected` ends the loop, by throwing. If you follow several markets, catch it for each.
+for await (const { error, mid } of streamOrderBook({ adapter: okx, symbol: "BTC-USDT" })) {
+  if (error) console.warn(error.code, error.message);
+  else console.log(mid);
+}
+```
+
+Both also take a `signal`. When it is aborted, they throw its reason, like `fetch`.
+
+A Node.js script ends only when the exchange has confirmed the end of the connection. Binance takes up to ten seconds for that, the others less than one. `process.exit()` does not wait.
+
+The simulated market needs no network and can lose an update on purpose:
+
+```ts
+import { streamOrderBook } from "depthbook";
 import { createMockFeed } from "depthbook/testing";
 
 const feed = createMockFeed();
-const book = createOrderBook(feed.options); // no network
-book.start();
-feed.injectGap(); // lose one update, to see the book recover
+setTimeout(feed.injectGap, 2000); // two seconds later, one turn has an error, then prices again
+for await (const { error, mid } of streamOrderBook(feed.options)) console.log(error?.code ?? mid);
 ```
 
 ## Connect to an exchange
@@ -25,6 +63,8 @@ feed.injectGap(); // lose one update, to see the book recover
 | Coinbase | `coinbase` from `"depthbook/coinbase"`   | `BTC-USD`  | None, always the full book                                                                              |
 | Kraken   | `kraken` from `"depthbook/kraken"`       | `BTC/USD`  | `depth`: 10, 25, 100 (default), 500, 1000                                                               |
 | Bybit    | `bybit` from `"depthbook/bybit"`         | `BTCUSDT`  | `depth`: 1, 50 (default), 200, 1000                                                                     |
+
+A book that you start and close yourself, for a server or your own bindings:
 
 ```ts
 import { createOrderBook } from "depthbook";
@@ -41,7 +81,7 @@ book.start();
 // Later, once: book.close();
 ```
 
-A symbol that is only known at runtime has to be uppercase and cast: `symbol.toUpperCase() as BinanceSymbol`. For a list of markets on different exchanges, use the type `OrderBookOptions[]`. It takes any text as a symbol, so a typo there shows up as `rejected` when the book runs.
+A symbol that is only known at runtime has to be uppercase and cast: `symbol.toUpperCase() as BinanceSymbol`. That type comes from `depthbook/binance`, and every exchange has one. For a list of markets on different exchanges, use the type `OrderBookOptions[]`. It takes any text as a symbol, so a typo there shows up as `rejected` when the book runs.
 
 Three options work the same on every exchange:
 
@@ -51,7 +91,7 @@ Three options work the same on every exchange:
 
 ## What you get back
 
-- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null.
+- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null. Those two are also null when one side of a live book is empty.
 - A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw.
 - A group that reaches beyond the last level of the book is left out. If a live book has no rows with `grouping` but has some without it, the step is too large for its depth.
 - `getSnapshot()` returns `{ status, version, updates, seq, ts, checksum }`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
@@ -62,13 +102,14 @@ Three options work the same on every exchange:
 
 | `error.code` | Meaning                                                                    | Afterwards                      |
 | ------------ | -------------------------------------------------------------------------- | ------------------------------- |
-| `rejected`   | The exchange refuses the symbol, or the adapter refuses the options or the runtime | Stops. `start()` tries again    |
+| `rejected`   | The exchange refuses the symbol, or the adapter refuses the options or the runtime | Stops. `start()` tries again. `readOrderBook` and `streamOrderBook` throw it |
 | `gap`        | An update is missing or out of order, or the price has left the known levels (if that happens often on Binance, set `limit` to 5000) | Reconnects by itself            |
 | `checksum`   | The book does not match the exchange's checksum                            | Reconnects by itself            |
 | `transport`  | The socket, the snapshot request or the exchange failed                    | Reconnects by itself            |
 | `stale`      | Nothing usable arrived for `staleMs` (30000 by default)                    | Reconnects by itself            |
 | `invalid`    | A message could not be read                                                | Reconnects by itself            |
 | `listener`   | One of your listeners threw                                                | Keeps running                   |
+| `timeout`    | Only from `readOrderBook`: no prices in time. `cause` is the last failure  | Closed. Call it again           |
 
 The status stays `error` only after `rejected`. After every other failure it goes on to `resyncing` at once, so `status.state === "error"` is the right condition for a "Try again" button.
 
@@ -117,6 +158,8 @@ function Ladder({ book }: { book: OrderBook }) {
 ## Common mistakes
 
 - Reading prices without checking for `live`, or keeping the last ones on screen while the book reconnects.
+- Calling `readOrderBook` for every request or in a loop. Each call opens a connection, which takes a second or more. Keep one book, or use `streamOrderBook`.
+- Using the prices of a turn of `streamOrderBook` without looking at `error`. After a failure, `bids` and `asks` are empty.
 - `grouping: 0.5`. It is text: `grouping: "0.5"`.
 - Adding reconnect, sequence or checksum logic around the book. The book does all three. Listen to `error` and `resync` to tell the user.
 - Giving two hooks the same options. That opens two connections. Call `useOrderBookConnection` once and pass the book.

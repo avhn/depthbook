@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 5.9 kB gzip" src="https://img.shields.io/badge/core-5.9%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 6.6 kB gzip" src="https://img.shields.io/badge/core-6.6%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -26,31 +26,56 @@ Try both in the [demo](https://avhn.github.io/depthbook/). It starts with a simu
 npm install depthbook
 ```
 
-ESM only, with types. React 18 or newer is optional and needed only for `depthbook/react`.
+ESM only, with types. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
 
 ## Quick start
 
-Print the best bid and ask on Binance for 15 seconds. Save this as `top.mts`, then run `bun top.mts`, or `node top.mts` with Node.js 24.2 or newer, which has `import.meta.main`:
+Look at a market from the terminal, without installing anything:
 
-```ts
-import { createOrderBook } from "depthbook";
-import { binance } from "depthbook/binance";
-
-export function watchTop() {
-  const book = createOrderBook({ adapter: binance, symbol: "BTCUSDT" });
-  book.on("error", (error) => console.warn(error.code, error.message));
-  book.subscribe(() => {
-    if (book.getSnapshot().status.state !== "live") return;
-    const { bids, asks } = book.getView({ levels: 1 });
-    console.log(bids[0]?.price, asks[0]?.price);
-  });
-  book.start();
-  return book.close;
-}
-if (import.meta.main) setTimeout(watchTop(), 15000);
+```sh
+npx depthbook binance BTCUSDT --levels 3
 ```
 
-Or show 25 levels of an OKX market in React. The hook connects when the component mounts and disconnects when it unmounts:
+```text
+Binance BTCUSDT  2026-12-23 04:27:21 UTC
+
+     Price     Size    Total
+  47159.31  0.00035  1.61823
+  47159.22  0.00044  1.61788
+  47159.21  1.61744  1.61744
+  spread 0.01, midpoint 47159.205
+  47159.20  1.30496  1.30496
+  47159.19  0.00077  1.30573
+  47159.18  0.00030  1.30603
+```
+
+Read the best prices once in a script:
+
+```ts
+import { readOrderBook } from "depthbook";
+import { kraken } from "depthbook/kraken";
+
+const { bids, asks } = await readOrderBook({ adapter: kraken, symbol: "BTC/USD" });
+console.log(bids[0]?.price, asks[0]?.price);
+```
+
+The script ends once the exchange has confirmed the end of the connection. With Binance, that can take ten seconds.
+
+Or follow them. When an update is missing, the loop gets the reason instead of prices, and goes on by itself:
+
+```ts
+import { streamOrderBook } from "depthbook";
+import { okx } from "depthbook/okx";
+
+for await (const { error, bids, asks } of streamOrderBook({ adapter: okx, symbol: "BTC-USDT" })) {
+  if (error) console.warn(error.message);
+  else console.log(bids[0]?.price, asks[0]?.price);
+}
+```
+
+There is a turn whenever the book has changed, at most once per display frame, or every 16 ms outside of a browser. With `intervalMs: 1000` next to the symbol, it is once per second. A failure, and the first prices after it, do not wait for that.
+
+In React, a hook connects when the component mounts and disconnects when it unmounts:
 
 ```tsx
 import { okx } from "depthbook/okx";
@@ -62,6 +87,16 @@ export function Market() {
   return <OrderBookLadder view={view} />;
 }
 ```
+
+| You want                           | Use                                                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| To look at a market                | `npx depthbook`, with `--watch` to follow it                                                            |
+| Prices once, in a script           | `readOrderBook`                                                                                         |
+| Prices as they change, in a script | `for await` over `streamOrderBook`                                                                      |
+| To answer requests on a server     | One `createOrderBook` that stays open, as in [this recipe](docs/recipes.md#answer-requests-on-a-server) |
+| A component in React               | `useOrderBook`                                                                                          |
+| Anything else                      | `createOrderBook`, which all of these are built on                                                      |
+| Prices in a test                   | `createMockFeed`, which [needs no network](#testing-without-a-network)                                  |
 
 ## Exchanges
 
@@ -85,7 +120,7 @@ Any other feed needs a function that returns its address and one that reads its 
 | The connection breaks, or nothing arrives for 30 seconds | The same, waiting up to 30 seconds, or longer if the exchange asks for it                 |
 | The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live` |
 | The exchange is about to close the connection            | Opens the next one first and changes over without hiding a price                          |
-| The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. Call `start()` to try again      |
+| The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. `start()` tries again            |
 
 Whatever interrupts the book also reaches the `error` event, with a code to branch on and a message that names the market:
 
@@ -95,17 +130,35 @@ stale      Kraken BTC/USD: Waited 30000 ms for a snapshot
 rejected   Bybit NOPEUSDT: Invalid symbol :[orderbook.50.NOPEUSDT]
 ```
 
+A loop over `streamOrderBook` throws `rejected` and goes on after every other error.
+
 In a browser, an unknown Binance symbol is an exception. Binance does not let web pages read its answer, so the error is `transport`, the message says that the symbol may be wrong, and the book keeps trying.
 
 The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is: `connecting`, `live`, `resyncing` with the reason and the delay, and so on. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns it into a sentence.
 
 ## Reading the book
 
-`book.getView({ levels: 20, grouping: "0.5" })` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one. A last group that the book knows only in part is left out.
+`createOrderBook` gives you a book that you start and close yourself:
 
-Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are ordinary numbers for display. `book.close()` disconnects and empties the book, and `start()` opens it again.
+```ts
+import { createOrderBook } from "depthbook";
+import { okx } from "depthbook/okx";
 
-`subscribe` calls you at most once per display frame, however many messages arrive. The demo can measure what that saves. In one run in headless Chrome, with 2,000 updates per second, a chart and a ladder with 50 levels per side:
+const book = createOrderBook({ adapter: okx, symbol: "BTC-USDT" });
+book.on("error", (error) => console.warn(error.message));
+book.subscribe(() => {
+  if (book.getSnapshot().status.state !== "live") return;
+  const { bids, asks } = book.getView({ levels: 20, grouping: "0.5" });
+  console.log(bids[0]?.price, asks[0]?.price);
+});
+book.start();
+```
+
+`getView` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. Both sides are empty while the book is not `live`. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one. A last group that the book knows only in part is left out.
+
+Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. `book.close()` disconnects and empties the book, and `start()` opens it again.
+
+`book.subscribe(listener)` calls your function after a change, at most once per display frame, however many messages arrive. The demo can measure what that saves. In one run in headless Chrome, with 2,000 updates per second, a chart and a ladder with 50 levels per side:
 
 | One render per | Updates applied per second | React renders per second |
 | -------------- | -------------------------: | -----------------------: |
@@ -140,19 +193,19 @@ Minified and gzipped, without React:
 
 | Import                                |          Size |
 | ------------------------------------- | ------------: |
-| `depthbook`                           |        5.9 kB |
+| `depthbook`                           |        6.6 kB |
 | One exchange                          | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core |        8.8 kB |
+| `depthbook/react`, including the core |        8.9 kB |
 | `depthbook/testing`                   |        1.1 kB |
 
-CI fails when an import exceeds its budget or the size in this table.
+With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.
 
 ## Compatibility
 
 | Runtime      | Notes                                                                                                                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Browsers     | ES2022 with BigInt, WebSocket and fetch. Tested in Chrome.                                                                                                                                   |
-| Node.js      | 22 or newer, which has WebSocket built in. The published build was run on 22.17, 24.4 and 26.13.                                                                                             |
+| Node.js      | 22 or newer, which has WebSocket built in. CI runs the package on 22, 24 and 26.                                                                                                             |
 | Bun          | 1.5.0 runs the tests.                                                                                                                                                                        |
 | React        | 18 or newer. The tests run on both 18 and 19.                                                                                                                                                |
 | React Native | An [Expo example](https://github.com/avhn/depthbook/blob/main/examples/expo/README.md) with native lists is type checked and bundled for iOS and Android. It has not been tried on a device. |
@@ -167,7 +220,7 @@ Kraken's checksum needs the numbers exactly as they were written. Reading them t
 
 ## For coding agents
 
-The package contains [`llms.txt`](https://github.com/avhn/depthbook/blob/main/llms.txt), a one-page guide with the rules, the calls and the common mistakes. Point your agent at `node_modules/depthbook/llms.txt`. The guides it links to are in the package too, so it can read them offline.
+The package contains [`llms.txt`](https://github.com/avhn/depthbook/blob/main/llms.txt), a one-page guide with the rules, the calls and the common mistakes. Point your agent at `node_modules/depthbook/llms.txt`. The guides it links to are in the package too, so it can read them offline. To see what a market looks like right now, it can run `npx depthbook kraken BTC/USD --json`.
 
 ## More
 

@@ -3,6 +3,7 @@ import fc from "fast-check";
 import { createOrderBook, type Level } from "depthbook";
 import { binance } from "depthbook/binance";
 import { createReplay } from "depthbook/testing";
+import { Book } from "../src/book.js";
 import { clock } from "./helper.js";
 
 const change = fc.record({
@@ -86,4 +87,60 @@ test("random streams converge to independent map + sort or surface a resync, inc
     ),
     { numRuns: 400 },
   );
+});
+
+/** Decimal text, and the same number as an integer with 20 places. */
+const decimals = (max: bigint) =>
+  fc
+    .record({ units: fc.bigInt(1n, max), places: fc.nat(20), padding: fc.nat(8) })
+    .map(({ units, places, padding }) => {
+      const all = units.toString().padStart(places + 1, "0");
+      const split = all.length - places;
+      const fraction = all.slice(split).padEnd(places + padding, "0");
+      const text = fraction ? `${all.slice(0, split)}.${fraction}` : all;
+      return { text, exact: units * 10n ** BigInt(20 - places) };
+    });
+
+test("totals, spread and midpoint are the numbers next to the exact results", () => {
+  const sizes = fc.array(fc.oneof(decimals(10n ** 6n), decimals(10n ** 15n)), {
+    minLength: 1,
+    maxLength: 40,
+  });
+  fc.assert(
+    fc.property(sizes, decimals(10n ** 12n), decimals(10n ** 12n), (list, best, ask) => {
+      const book = new Book();
+      const bids = list.map(({ text }, index) => [String(1000 - index), text] as const);
+      book.apply({ kind: "snapshot", seq: 1, bids, asks: [], ts: 0 });
+      let sum = 0n;
+      // The last decimal of all sizes so far, as such an integer.
+      let last = 10n ** 20n;
+      for (const [index, { total }] of book.view({ levels: 100 }).bids.entries()) {
+        const size = list[index]!;
+        sum += size.exact;
+        while (size.exact % last) last /= 10n;
+        const exact = Number(`${sum}e-20`);
+        // Fifteen digits, down to the last decimal. Zeros at the end do not count.
+        if (sum / last < 10n ** 15n) expect(total).toBe(exact);
+        else expect(Math.abs(total / exact - 1)).toBeLessThan((index + 1) * 2 ** -52);
+      }
+      const quotes = new Book();
+      const [bidRow, askRow] = [best, ask].map(({ text }) => [[text, "1"]] as const);
+      quotes.apply({ kind: "snapshot", seq: 1, bids: bidRow!, asks: askRow!, ts: 0 });
+      expect(quotes.view()).toMatchObject({
+        spread: Number(`${ask.exact - best.exact}e-20`),
+        mid: Number(`${(ask.exact + best.exact) * 5n}e-21`),
+      });
+    }),
+    { numRuns: 1000 },
+  );
+});
+
+test("a total goes on growing when its digits no longer fit into a number", () => {
+  const book = new Book();
+  const sizes = ["100000000.00000001", ...Array<string>(999).fill("0.00000001")];
+  const asks = sizes.map((size, index) => [String(index + 1), size] as const);
+  book.apply({ kind: "snapshot", seq: 1, bids: [], asks, ts: 0 });
+  // The digits of a number end in the eighth place, so each step can be off by half of one.
+  expect(book.view({ levels: 1000 }).maxTotal).toBeCloseTo(100000000.00001, 4);
+  expect(book.view({ levels: 1000 }).maxTotal).toBeGreaterThan(100000000.000005);
 });

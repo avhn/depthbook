@@ -64,7 +64,7 @@ test("non-power-of-ten ticks, exact boundaries, exact decimal sums, top N after 
   const grouped = data.view({ levels: 1, grouping: "0.05" });
   expect(grouped.bids).toEqual([{ price: "0.30", size: "0.300", total: 0.3 }]);
   expect(grouped.asks).toEqual([{ price: "0.40", size: "0.30", total: 0.3 }]);
-  expect(grouped.spread).toBeCloseTo(0.02);
+  expect(grouped.spread).toBe(0.02);
   expect(grouped.imbalance).toBe(0);
   expect(data.view({ grouping: "1" }).bids[0]?.price).toBe("0");
   expect(data.view().asks[0]?.size).toBe("0.10");
@@ -167,5 +167,16 @@ test("an adapter can still name its depth in the old place", () => {
     start();
     send(frame(1, { bids: ["9", "8", "7"].map((price): Level => [price, "1"]) }));
     expect(book.getView().bids).toHaveLength(levels);
+  }
+});
+
+test("the finer of the two best prices decides about the digits of spread and midpoint", () => {
+  for (const [bid, ask] of [
+    ["1", "1.25"],
+    ["0.75", "1"],
+  ] as const) {
+    const book = new Book();
+    book.apply(frame(1, { bids: [[bid, "1"]], asks: [[ask, "1"]] }));
+    expect(book.view()).toMatchObject({ spread: 0.25, mid: Number(bid) + 0.125 });
   }
 });

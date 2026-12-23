@@ -320,28 +320,32 @@ test("explains why a market does not open, and tries again when asked to", () =>
 
 To test one of the built-in adapters, record its messages and send them in order. Keep the original text for Kraken, whose checksum counts the zeros in it. Binance also needs its REST snapshot: `createReplay(snapshot)`.
 
-## Print prices from a script or server
+## Answer requests on a server
 
-`intervalMs` limits how often you are called, not how often the book is updated. Close the book when the job that needs it ends. `import.meta.main` needs Bun or Node.js 24.2, so leave that line out in older versions and call the function yourself.
+Open one book when the server starts and answer every request from it. `readOrderBook` would open a connection per request, which takes a second or more and soon reaches the limits of the exchange. While the book is not live, say so with a 503 instead of sending an empty book.
 
 [examples/recipes/server.ts](https://github.com/avhn/depthbook/blob/main/examples/recipes/server.ts)
 
 ```ts
-import { createOrderBook } from "depthbook";
-import { binance } from "depthbook/binance";
+import { createServer } from "node:http";
+import { createOrderBook, type OrderBookOptions } from "depthbook";
 
-export function readMarket() {
-  const book = createOrderBook({ adapter: binance, symbol: "ETHUSDT", intervalMs: 250 });
-  book.on("error", (error) => console.warn(error.code));
-  book.subscribe(() => {
-    if (book.getSnapshot().status.state === "live") console.log(book.getView({ levels: 1 }).mid);
+/** Answers every request from the same book, which opens and closes together with the server. */
+export function serve(market: OrderBookOptions, port: number) {
+  const book = createOrderBook(market);
+  book.on("error", (error) => console.warn(error.message));
+  const server = createServer((_request, response) => {
+    const isLive = book.getSnapshot().status.state === "live";
+    response.writeHead(isLive ? 200 : 503, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(isLive ? book.getView({ levels: 10 }) : { error: "Not in sync" }));
   });
-  book.start();
-  return book.close;
+  return server.on("listening", book.start).on("close", book.close).listen(port);
 }
-
-if (import.meta.main) setTimeout(readMarket(), 15000);
 ```
+
+`serve({ adapter: binance, symbol: "ETHUSDT" }, 3000)` starts it and returns the server. `server.close()` ends both.
+
+After `close()`, Node.js keeps running until the exchange has confirmed the end of the connection. In December 2026, that took Binance six to ten seconds and the others less than half a second. A script that must not wait can call `process.exit()`.
 
 ## Use it in React Native
 

@@ -2,7 +2,7 @@
 
 With every message, depthbook checks whether anything is missing, as far as the exchange makes that possible. When it finds a gap, the book shows no prices until it has been rebuilt.
 
-`src/index.ts` owns connections, timers and events. `src/book.ts` keeps the levels sorted and builds views from them. Each exchange has one file, which translates its messages into frames. React components and your own code read the same store.
+`src/connection.ts` owns connections, timers and events. `src/book.ts` keeps the levels sorted and builds views from them. Each exchange has one file, which translates its messages into frames. React components, `readOrderBook`, `streamOrderBook`, the command line and your own code all read the same store.
 
 ## Life of a connection
 
@@ -126,7 +126,7 @@ Levels are sorted by the price as a JavaScript number. Two prices that differ on
 
 Grouping uses integer arithmetic on the decimal text. A bid moves down to the next multiple of the step and an ask up, and a price that is already a multiple stays where it is: `0.30` with a step of `0.05` is still `0.30`. Sizes in a group are added exactly. A group that reaches beyond the last level of the book is left out, because its size would be too small.
 
-Totals, spread, midpoint and imbalance are floating point numbers. They are made for charts and labels, not for accounting.
+Totals, spread, midpoint and imbalance are JavaScript numbers. They are made for charts and labels, not for accounting. Spread and midpoint are calculated from the decimal text. Totals are rounded to the last decimal that the sizes need, because 0.1 + 0.2 would otherwise be 0.30000000000000004. That works for up to 15 digits, counted down to that decimal. A longer total keeps the usual error of floating point.
 
 `depthLimit` restricts what a view can use, not what is stored. The levels behind it are kept, because the next one moves up when a price in front disappears.
 

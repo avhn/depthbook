@@ -1,14 +1,14 @@
-import { createOrderBook } from "depthbook";
-import { binance } from "depthbook/binance";
+import { createServer } from "node:http";
+import { createOrderBook, type OrderBookOptions } from "depthbook";
 
-export function readMarket() {
-  const book = createOrderBook({ adapter: binance, symbol: "ETHUSDT", intervalMs: 250 });
-  book.on("error", (error) => console.warn(error.code));
-  book.subscribe(() => {
-    if (book.getSnapshot().status.state === "live") console.log(book.getView({ levels: 1 }).mid);
+/** Answers every request from the same book, which opens and closes together with the server. */
+export function serve(market: OrderBookOptions, port: number) {
+  const book = createOrderBook(market);
+  book.on("error", (error) => console.warn(error.message));
+  const server = createServer((_request, response) => {
+    const isLive = book.getSnapshot().status.state === "live";
+    response.writeHead(isLive ? 200 : 503, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(isLive ? book.getView({ levels: 10 }) : { error: "Not in sync" }));
   });
-  book.start();
-  return book.close;
+  return server.on("listening", book.start).on("close", book.close).listen(port);
 }
-
-if (import.meta.main) setTimeout(readMarket(), 15000);

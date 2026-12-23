@@ -8,7 +8,8 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 
 | Path                                                        | Responsible for                                                                                                               |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `src/index.ts`                                              | Connections, timers, retries, events, second connections, new snapshots                                                       |
+| `src/connection.ts`, `src/time.ts`                          | Connections, timers, retries, events, second connections, new snapshots                                                       |
+| `src/read.ts`, `src/cli.ts`                                 | Reading once or in a loop, and the command line                                                                               |
 | `src/book.ts`                                               | Sorted levels, grouping, views                                                                                                |
 | `src/types.ts`                                              | Public types and `BookError`                                                                                                  |
 | `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts` | One exchange each, and the checks they share                                                                                  |
@@ -48,6 +49,6 @@ bun run smoke                  # real exchanges, about a minute, never in automa
 
 - Test behavior offline, with the simulated clock and network in `tests/helper.ts`. Add a type test when inference changes.
 - Every export has a doc comment with an `@example`, and every property has a sentence. A test compiles the examples.
-- `README.md` contains `examples/top.ts` and `examples/ladder.tsx` word for word. Change both together.
+- `README.md` contains `examples/{top,follow,book}.ts` and `examples/ladder.tsx` word for word. Change both together.
 - Commits are small and named `type(scope): lowercase summary`. Write plainly, without long dashes or emojis.
 - Do not publish or deploy to check something. [Releases](CONTRIBUTING.md#releases) start from a tag.

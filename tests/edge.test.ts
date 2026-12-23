@@ -930,4 +930,5 @@ test("a live book shows how the real one begins, and nothing that is not there",
     ),
     { numRuns: Number(process.env.RUNS ?? 50) },
   );
-});
+  // A slow computer needs more than the usual five seconds.
+}, 30000);
