@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+Order books for scripts, servers and the terminal. Reading a price used to take a listener, a check for `live`, a timeout and a `close`. `readOrderBook` does all of that. Programs written for 0.4.0 still run. TypeScript may ask for one more error code, see Changed.
+
+### New
+
+- **`readOrderBook(market)`** connects, waits until the book is live, returns its prices and disconnects. It rejects if the exchange does not know the symbol, or if the book is not live after ten seconds. The error then has the last failure, if there was one, as its cause.
+- **`streamOrderBook(market)`** gives you the book in a `for await` loop. Each turn has the newest state, however long the one before took. When an update is missing, one turn has the reason instead of prices, and the loop goes on once the book is back. A failure that is over before the loop asks again is skipped. Leaving the loop disconnects.
+- **`npx depthbook binance BTCUSDT`** prints a market in the terminal, from any of the five exchanges. `--watch` follows it, and `--json` prints JSON for `jq`, a log file or a coding agent.
+- A [recipe for servers](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#answer-requests-on-a-server) answers every request from one book, with a 503 while it is not in sync.
+- CI now also runs the built package on Node.js 22, 24 and 26, against a WebSocket server on the same machine.
+
+### Changed
+
+- Totals, spread and midpoint no longer show the noise of floating point. A spread of 0.1 could be 0.09999999999854481 before.
+- `ErrorCode` has a new member, `timeout`. Only `readOrderBook` uses it. TypeScript asks for it if you have a `switch` or a `Record` that covers every code.
+- All of `depthbook` is now 6.6 kB (minified, gzip). An app that uses only `createOrderBook` or the hooks grows by about 0.1 kB.
+
 ## 0.4.0
 
 A book stays on screen when its exchange is about to close the connection, and a Binance book no longer shows a wrong best price after a large move. Most apps can upgrade without a change. The exceptions are listed under Changed.
