@@ -18,14 +18,4 @@ jobs:
         with:
           bun-version: 1.5.0
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run format:check
-      - run: bun test --coverage
-      - run: bun run build
-      - run: bunx publint
-      - run: bunx @arethetypeswrong/cli --pack --profile esm-only
-      - run: bun run size
-      - run: bun build examples/index.html --outdir examples/dist --production
-      - run: bun run site:build
-      - run: bun run site:test
+      - run: bun run verify
