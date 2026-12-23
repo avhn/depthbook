@@ -1,5 +1,5 @@
 // Draw the pictures again, in Chrome: `bun run site:build && bun scripts/images.ts`. They are the
-// link preview of the demo, and the two books, the ladder and the chart in the README.
+// link preview of the demo, and the logo, the two books, the ladder and the chart in the README.
 import { chromium, type Browser } from "playwright-core";
 import { serveSite } from "./serve.js";
 
@@ -8,8 +8,18 @@ const style = await Bun.file(`${root}/site/site.css`).text();
 const embed = (type: string, data: ArrayBuffer | Buffer) =>
   `data:image/${type};base64,${Buffer.from(new Uint8Array(data)).toString("base64")}`;
 
+const logo = embed("svg+xml", await Bun.file(`${root}/.github/assets/logo.svg`).arrayBuffer());
+
+/** Without a background, so it fits a light and a dark page. */
+async function drawLogo(browser: Browser) {
+  const page = await browser.newPage({ viewport: { width: 512, height: 512 } });
+  await page.setContent(`<!doctype html>
+    <style>body { margin: 0 } img { display: block }</style>
+    <img width="512" height="512" src="${logo}" />`);
+  await page.screenshot({ path: `${root}/.github/assets/logo.png`, omitBackground: true });
+}
+
 async function drawPreview(browser: Browser) {
-  const logo = embed("svg+xml", await Bun.file(`${root}/.github/assets/logo.svg`).arrayBuffer());
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
   await page.setContent(`<!doctype html>
     <meta charset="utf-8" />
@@ -97,6 +107,7 @@ const site = serveSite();
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   await Promise.all([
+    drawLogo(browser),
     drawPreview(browser),
     drawBooks(browser, site.url, "light"),
     drawBooks(browser, site.url, "dark"),

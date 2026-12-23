@@ -1,4 +1,4 @@
-<h1 align="center"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/logo.svg" width="88" height="88" alt=""><br>depthbook</h1>
+<h1 align="center"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/logo.png" width="88" height="88" alt=""><br>depthbook</h1>
 
 <p align="center">
   Realtime order books from public exchange feeds, for TypeScript and React.
