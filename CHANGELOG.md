@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0
+
+`createTestMarket` gives the tests of your app a market with the prices and failures you choose. The documentation is now on the website.
+
+### New
+
+- **`createTestMarket(prices)`** in `depthbook/testing`. Pass `market.options` to a component that opens its own book, or `market.book` to one that takes a book. `market.set({ asks: [["100", "5"]] })` changes the prices, `market.fail("gap")` takes them away, and `market.recover()` brings them back. Each call takes effect before it returns, so a test needs neither a network nor fake timers. The [recipe](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#test-without-a-network) has a component with its tests, and the settings for Jest.
+- **[The documentation](https://avhn.github.io/depthbook/guide.html)** has pages of its own on the website.
+- The [recipe for an exchange of your own](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#connect-your-own-exchange) now shows one that wants a subscription and links its updates, together with a test.
+- `require("depthbook")` works, from Node.js 22.12 on. Before, it failed in Node.js and in Jest.
+- The package contains this changelog.
+
+### Changed
+
+- `createReplay` and `createMockFeed` take an object, like every other function. Write `createReplay({ snapshot })` for `createReplay(snapshot)`, and `createMockFeed({ random })` for `createMockFeed(random)`. TypeScript points to both, except where the argument is `any`, such as the result of `JSON.parse`. Without an argument, nothing changes.
+- `depthbook/testing` contains the core now and has 7.3 kB. A demo that uses only `createMockFeed` still adds 0.6 kB to an app that has the core.
+
 ## 0.7.0
 
 The depth chart now shows prices and totals, and `groupingSteps` finds useful steps for the `grouping` of a market.
