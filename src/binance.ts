@@ -22,8 +22,6 @@ export interface BinanceOptions {
   readonly limit?: 1000 | 5000 | 7500 | undefined;
   /** Milliseconds between updates, 100 by default. */
   readonly updateMs?: 100 | 1000 | undefined;
-  /** @deprecated Use `updateMs`. Goes in 1.0.0. */
-  readonly speed?: 100 | 1000 | undefined;
 }
 /** Binance spot, as a REST snapshot plus a stream of changes. The first change has to reach
  * the snapshot, and every later one has to start exactly one after the previous one ended.
@@ -40,7 +38,7 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
     const validStart = first ? firstSeq <= next : firstSeq === next;
     return validStart && next <= seq ? "apply" : "gap";
   },
-  connect(symbol, { speed, updateMs = speed, limit = 1000 } = {}) {
+  connect(symbol, { updateMs, limit = 1000 } = {}) {
     // A few pairs have Chinese names, so letters without an uppercase form are fine too.
     if (!/^[\p{Lu}\p{Lo}\p{N}]+$/u.test(symbol)) reject("Expected a symbol such as BTCUSDT");
     const pair = symbol.toLowerCase();

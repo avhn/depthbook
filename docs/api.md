@@ -205,9 +205,6 @@ interface OrderBookOptions<S extends string = string, O extends object = object>
   readonly symbol: NoInfer<S>;
   /** Settings of this exchange, such as snapshot depth. */
   readonly adapterOptions?: NoInfer<O>;
-  /** Raw levels per side that a view may use, counted before grouping. All by default.
-   * @deprecated Use the `levels` of `getView`, or the depth of the adapter. Goes in 1.0.0. */
-  readonly depthLimit?: number;
   /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
@@ -401,8 +398,6 @@ type SyncStatus =
       readonly attempt: number;
       /** Milliseconds between this failure and the next attempt. It does not count down. */
       readonly delayMs: number;
-      /** @deprecated Use `delayMs`. Goes in 1.0.0. */
-      readonly delay?: number | undefined;
     }
   | { readonly state: "error"; readonly error: BookError }
   | { readonly state: "closed" };
@@ -439,9 +434,6 @@ interface BookEvents {
   /** The latest snapshot after one or more changes, at most once per display frame or
    * `intervalMs`. */
   readonly update: BookSnapshot;
-  /** The status after a failure that will be retried.
-   * @deprecated Listen to `status` and look for `resyncing`. Goes in 1.0.0. */
-  readonly resync: Extract<SyncStatus, { state: "resyncing" }>;
 }
 ```
 
@@ -824,8 +816,6 @@ interface BinanceOptions {
   readonly limit?: 1000 | 5000 | 7500;
   /** Milliseconds between updates, 100 by default. */
   readonly updateMs?: 100 | 1000;
-  /** @deprecated Use `updateMs`. Goes in 1.0.0. */
-  readonly speed?: 100 | 1000;
 }
 ```
 
@@ -1140,7 +1130,7 @@ const bestBid: BookSelector<string | undefined> = (view) => view.bids[0]?.price;
 
 ### `useOrderBookLadder`
 
-Rows for a ladder with your own markup. It needs no DOM, so it works in React Native too.
+Rows for a ladder with your own markup. It needs no DOM, so it should work in React Native too.
 
 ```ts
 function useOrderBookLadder<S extends string, O extends object>(

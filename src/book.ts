@@ -104,7 +104,7 @@ class Side {
     return low;
   }
 
-  *top(count: number) {
+  *top(count = Infinity) {
     for (let index = 0; index < Math.min(this.keys.length, count); index++) {
       yield this.rows.get(this.keys[index]!)!;
     }
@@ -114,9 +114,9 @@ class Side {
     return this.rows.get(this.keys[0]!)?.[0];
   }
 
-  // The last price that is known when a view uses this many levels.
-  end(count: number) {
-    return this.keys[Math.min(count, this.depth) - 1] ?? this.edge;
+  // The last price that is known.
+  end() {
+    return this.keys[this.depth - 1] ?? this.edge;
   }
 
   // How many of the requested levels are left, as a share. A complete side never runs out.
@@ -191,16 +191,10 @@ function* grouped(rows: Iterable<Level>, tick: string, roundUp: boolean): Genera
   if (bucket !== undefined) yield [label, format(quantity, quantityPlaces)];
 }
 
-function project(
-  side: Side,
-  depth: number,
-  levels: number,
-  tick: string | undefined,
-  isAsk: boolean,
-) {
-  const raw = side.top(depth);
+function project(side: Side, levels: number, tick: string | undefined, isAsk: boolean) {
+  const raw = side.top();
   const projected = tick ? grouped(raw, tick, isAsk) : raw;
-  const end = side.end(depth);
+  const end = side.end();
   const rows: PriceLevel[] = [];
   let total = 0;
   let places = 0;
@@ -245,14 +239,9 @@ export class Book {
   private asks: Side;
   private views = new Map<string, OrderBookView>();
 
-  // A view uses `limit` levels, the exchange maintains `depth` of them, and a snapshot had room
-  // for `requested`. If the depth is exact, the exchange never has more.
-  constructor(
-    private limit = Infinity,
-    depth = Infinity,
-    requested = Infinity,
-    isExact = false,
-  ) {
+  // The exchange maintains `depth` levels, and a snapshot had room for `requested`. If the depth is
+  // exact, the exchange never has more.
+  constructor(depth = Infinity, requested = Infinity, isExact = false) {
     this.bids = new Side(-1, depth, requested, isExact);
     this.asks = new Side(1, depth, requested, isExact);
   }
@@ -273,7 +262,7 @@ export class Book {
   equals(other: Book) {
     const [one, two] = [this, other].map(({ bids, asks }) =>
       JSON.stringify(
-        [bids, asks].map((side) => Array.from(side.top(Infinity), (level) => level.map(canonical))),
+        [bids, asks].map((side) => Array.from(side.top(), (level) => level.map(canonical))),
       ),
     );
     return one === two;
@@ -305,8 +294,8 @@ export class Book {
       mid = Number(`${(bid + ask) * 5n}e-${places + 1}`);
       spread = Number(`${ask - bid}e-${places}`);
     }
-    const bids = project(this.bids, this.limit, levels, grouping, false);
-    const asks = project(this.asks, this.limit, levels, grouping, true);
+    const bids = project(this.bids, levels, grouping, false);
+    const asks = project(this.asks, levels, grouping, true);
     const sum = bids.total + asks.total;
     const view = {
       bids: bids.rows,

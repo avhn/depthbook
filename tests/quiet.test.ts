@@ -168,7 +168,7 @@ test("the same levels are the same in other digits", () => {
 });
 
 test("levels that a view leaves out count for that too", () => {
-  const { book, open, send, pass, sockets } = session({ depthLimit: 1 });
+  const { book, open, send, pass, sockets } = session();
   const bids = (size: string): Frame["bids"] => [
     ["9", "1"],
     ["8", size],
@@ -178,9 +178,10 @@ test("levels that a view leaves out count for that too", () => {
   pass(100);
   open(1);
   send(1, frame(1, { bids: bids("1") }));
+  expect(book.getView({ levels: 1 }).bids).toHaveLength(1);
   expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
   send(0, frame(2, { bids: [["9", "0"]] }));
-  expect(book.getView().bids[0]).toMatchObject({ price: "8", size: "2" });
+  expect(book.getView({ levels: 1 }).bids[0]).toMatchObject({ price: "8", size: "2" });
 });
 
 test("a check from a server that lags does not take prices back", () => {

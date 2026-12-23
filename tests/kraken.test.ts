@@ -80,7 +80,6 @@ test("Kraken checks raw reserve levels and hides prices on a missing update", as
     adapter: kraken,
     symbol: "BTC/USD",
     adapterOptions: { depth: 10 },
-    depthLimit: 1,
     scheduler: clock().scheduler,
     transport: replay.transport,
   });
@@ -88,7 +87,7 @@ test("Kraken checks raw reserve levels and hides prices on a missing update", as
   replay.open();
   replay.send(messages[0]);
   expect(book.getSnapshot().checksum).toBe("verified");
-  expect(book.getView().asks).toHaveLength(1);
+  expect(book.getView({ levels: 1 }).asks).toHaveLength(1);
   replay.send(messages[2]);
   expect(book.getSnapshot().status).toMatchObject({
     state: "resyncing",

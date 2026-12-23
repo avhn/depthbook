@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 7.4 kB gzip" src="https://img.shields.io/badge/core-7.4%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 7.3 kB gzip" src="https://img.shields.io/badge/core-7.3%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -235,12 +235,12 @@ Minified and gzipped, without React:
 
 | Import                                  |          Size |
 | --------------------------------------- | ------------: |
-| `depthbook`                             |        7.4 kB |
+| `depthbook`                             |        7.3 kB |
 | One exchange                            | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core   |       12.6 kB |
-| `depthbook/testing`, including the core |        7.8 kB |
+| `depthbook/react`, including the core   |       12.5 kB |
+| `depthbook/testing`, including the core |        7.7 kB |
 
-With a bundler, an app that imports only `createOrderBook` gets 6.5 kB. CI fails when an import exceeds its budget or the size stated here.
+With a bundler, an app that imports only `createOrderBook` gets 6.4 kB. CI fails when an import exceeds its budget or the size stated here.
 
 ## Compatibility
 

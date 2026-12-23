@@ -124,7 +124,6 @@ function okxSession() {
   const book = createOrderBook({
     adapter: okx,
     symbol: "BTC-USDT",
-    depthLimit: 1,
     scheduler: time.scheduler,
     transport: replay.transport,
   });
@@ -153,7 +152,7 @@ test("checks raw depth beyond display limit and clears corrupt updates before no
   const { book, send } = okxSession();
   send(-1, 10, -1737562028);
   expect(book.getSnapshot().checksum).toBe("verified");
-  expect(book.getView().asks).toHaveLength(1);
+  expect(book.getView({ levels: 1 }).asks).toHaveLength(1);
   send(10, 11, 123);
   expect(book.getSnapshot().status).toMatchObject({
     state: "resyncing",

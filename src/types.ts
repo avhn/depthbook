@@ -15,9 +15,6 @@ export interface OrderBookOptions<S extends string = string, O extends object = 
   readonly symbol: NoInfer<S>;
   /** Settings of this exchange, such as snapshot depth. */
   readonly adapterOptions?: NoInfer<O> | undefined;
-  /** Raw levels per side that a view may use, counted before grouping. All by default.
-   * @deprecated Use the `levels` of `getView`, or the depth of the adapter. Goes in 1.0.0. */
-  readonly depthLimit?: number | undefined;
   /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
@@ -170,8 +167,6 @@ export type SyncStatus =
       readonly attempt: number;
       /** Milliseconds between this failure and the next attempt. It does not count down. */
       readonly delayMs: number;
-      /** @deprecated Use `delayMs`. Goes in 1.0.0. */
-      readonly delay?: number | undefined;
     }
   | { readonly state: "error"; readonly error: BookError }
   | { readonly state: "closed" };
@@ -191,9 +186,6 @@ export interface BookEvents {
   /** The latest snapshot after one or more changes, at most once per display frame or
    * `intervalMs`. */
   readonly update: BookSnapshot;
-  /** The status after a failure that will be retried.
-   * @deprecated Listen to `status` and look for `resyncing`. Goes in 1.0.0. */
-  readonly resync: Extract<SyncStatus, { state: "resyncing" }>;
 }
 /** The error given to `error` listeners and carried by the status after a failure. The message
  * starts with the exchange and the market. Adapters throw it too, with the code `rejected` when a

@@ -28,7 +28,6 @@ export {
   OrderBookLadder,
   type LadderLabels,
   type LadderLevel,
-  type LadderProps,
   type OrderBookLadderProps,
   type LadderRow,
   type BookStyle,
@@ -243,7 +242,7 @@ export interface LadderModel {
   readonly view: OrderBookView;
 }
 
-/** Rows for a ladder with your own markup. It needs no DOM, so it works in React Native too.
+/** Rows for a ladder with your own markup. It needs no DOM, so it should work in React Native too.
  * @example
  * const { bids, getRowProps } = useOrderBookLadder(book, { grouping: "0.5" });
  * return bids.map((row) => (

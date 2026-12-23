@@ -406,16 +406,3 @@ export function createDemoMarket({ random = Math.random }: DemoMarketOptions = {
     },
   };
 }
-/** The simulated market under its name before 0.9.0.
- * @deprecated Use `DemoMarket`. Goes in 1.0.0. */
-export interface MockFeed extends DemoMarket {
-  /** @deprecated Use `dropUpdate`. Goes in 1.0.0. */
-  readonly injectGap: () => void;
-}
-/** @deprecated Use `DemoMarketOptions`. Goes in 1.0.0. */
-export type MockFeedOptions = DemoMarketOptions;
-/** @deprecated Use `createDemoMarket`. Goes in 1.0.0. */
-export function createMockFeed(options?: MockFeedOptions): MockFeed {
-  const demo = createDemoMarket(options);
-  return { ...demo, injectGap: demo.dropUpdate };
-}

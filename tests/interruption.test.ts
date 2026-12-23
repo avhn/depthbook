@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { BookError, createOrderBook, type Feed, type OrderBookOptions } from "depthbook";
 import { binance } from "depthbook/binance";
-import { adapter, clock, frame, network } from "./helper.js";
+import { adapter, clock, delaysOf, frame, network } from "./helper.js";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -280,8 +280,7 @@ function requesting(respond: () => Response) {
     scheduler: time.scheduler,
     transport: { socket: net.transport.socket },
   });
-  const delays: number[] = [];
-  book.on("resync", ({ delayMs }) => delays.push(delayMs));
+  const delays = delaysOf(book);
   book.start();
   net.open(0);
   return { ...time, ...net, book, delays, settle: () => Bun.sleep(1) };
@@ -375,8 +374,7 @@ for (const [asked, delay] of [
       scheduler: time.scheduler,
       transport,
     });
-    const delays: number[] = [];
-    book.on("resync", (status) => delays.push(status.delayMs));
+    const delays = delaysOf(book);
     book.start();
     open(0);
     await Bun.sleep(1);
@@ -471,8 +469,7 @@ test("a clock that is set back does not extend the deadline", () => {
 test("a clock that is set back delays neither the next check nor a retry", () => {
   const { book, send, sleep, advance, sockets } = sleeper();
   let seq = 1;
-  const delays: number[] = [];
-  book.on("resync", ({ delayMs }) => delays.push(delayMs));
+  const delays = delaysOf(book);
   sleep(-60 * 60 * 1000);
   for (let second = 0; second < 55; second += 5) {
     advance(5000);

@@ -167,8 +167,6 @@ export interface OrderBookLadderProps extends LadderFormat {
    * spread by default. */
   readonly children?: ReactNode;
 }
-/** @deprecated Use `OrderBookLadderProps`. Goes in 1.0.0. */
-export type LadderProps = OrderBookLadderProps;
 
 // The price is the last to be cut off, because the first digits of 0.00001229 are the same in every
 // row. The width is one for all rows of a side, or the columns behind it would not line up. It is

@@ -335,7 +335,11 @@ test("offline mock enters live and exercises the actual gap path", async () => {
   await Promise.resolve();
   expect(book.getSnapshot().status.state).toBe("live");
   expect(book.getView().spread).toBe(2);
-  const gap = new Promise<void>((resolve) => book.on("resync", () => resolve()));
+  const gap = new Promise<void>((resolve) => {
+    book.on("status", ({ state }) => {
+      if (state === "resyncing") resolve();
+    });
+  });
   feed.dropUpdate();
   await gap;
   expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });

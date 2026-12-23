@@ -394,7 +394,6 @@ test("an error survives JSON with everything a log needs", () => {
     state: "resyncing",
     attempt: 1,
     delayMs: 250,
-    delay: 250,
     error: {
       name: "BookError",
       code: "transport",

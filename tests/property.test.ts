@@ -31,7 +31,6 @@ test("random streams converge to independent map + sort or surface a resync, inc
           symbol: "BTCUSDT",
           scheduler: clock().scheduler,
           transport: replay.transport,
-          depthLimit: 10,
         });
         const bids = new Map<number, number>(),
           asks = new Map<number, number>();
@@ -53,7 +52,9 @@ test("random streams converge to independent map + sort or surface a resync, inc
         if (fault === "duplicate") wire.splice(index, 0, wire[index]!);
         if (fault === "reorder") [wire[index], wire[index + 1]] = [wire[index + 1]!, wire[index]!];
         let retries = 0;
-        book.on("resync", () => retries++);
+        book.on("status", ({ state }) => {
+          if (state === "resyncing") retries++;
+        });
         book.start();
         replay.open();
         const pivot = seed % (wire.length + 1);
@@ -68,9 +69,8 @@ test("random streams converge to independent map + sort or surface a resync, inc
             ["asks", asks, 1],
           ] as const) {
             const expected = [...model].sort(([x], [y]) => sign * (x - y)).slice(0, 10);
-            expect(
-              book.getView()[side].map((row) => [Number(row.price), Number(row.size)]),
-            ).toEqual(expected);
+            const rows = book.getView({ levels: 10 })[side];
+            expect(rows.map((row) => [Number(row.price), Number(row.size)])).toEqual(expected);
           }
         } else {
           expect(retries).toBe(1);

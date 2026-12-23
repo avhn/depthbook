@@ -6,6 +6,7 @@ import {
   type Scheduler,
   type Socket,
   type Transport,
+  type OrderBook,
   type OrderBookOptions,
 } from "depthbook";
 import { createReplay } from "depthbook/testing";
@@ -93,6 +94,15 @@ export function frame(seq: number, overrides: Partial<Frame> = {}): Frame {
     ...overrides,
   };
 }
+/** How long the book waits before every new attempt from now on. */
+export function delaysOf(book: OrderBook) {
+  const delays: number[] = [];
+  book.on("status", (status) => {
+    if (status.state === "resyncing") delays.push(status.delayMs);
+  });
+  return delays;
+}
+
 export function setup(options: Partial<OrderBookOptions> = {}) {
   const time = clock(),
     replay = createReplay();

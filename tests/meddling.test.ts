@@ -252,17 +252,15 @@ test("a book survives whatever its callbacks do", async () => {
             if (isBlank && snapshot.status.state === "live") problems.push("Told too early");
             meddle();
           });
-          for (const event of ["status", "resync"] as const) {
-            book.on(event, (status) => {
-              if (status !== book.getSnapshot().status) problems.push(`Late ${status.state}`);
-              if (index === 0 && status.state === "error" && status.error.code === "rejected") {
-                if (!refusal) problems.push("Refused without a reason");
-                refusal = undefined;
-                wanted = false;
-              }
-              meddle();
-            });
-          }
+          book.on("status", (status) => {
+            if (status !== book.getSnapshot().status) problems.push(`Late ${status.state}`);
+            if (index === 0 && status.state === "error" && status.error.code === "rejected") {
+              if (!refusal) problems.push("Refused without a reason");
+              refusal = undefined;
+              wanted = false;
+            }
+            meddle();
+          });
           book.on("error", () => meddle());
         }
 

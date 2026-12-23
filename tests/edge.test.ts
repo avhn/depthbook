@@ -10,7 +10,7 @@ import {
 } from "depthbook";
 import { binance, type BinanceOptions } from "depthbook/binance";
 import { okx } from "depthbook/okx";
-import { adapter, clock, frame, network } from "./helper.js";
+import { adapter, clock, delaysOf, frame, network } from "./helper.js";
 
 /** A Binance book, and an exchange that answers each request for a snapshot by hand. The types
  * allow only large snapshots, because BTC moves through 100 levels within seconds. */
@@ -408,8 +408,7 @@ test("a refusal that arrives as an answer counts too", async () => {
 
 test("a wait that the exchange asks for outlives the connection", async () => {
   const { book, requests, change, gone, sockets, advance, open } = await live();
-  const delays: number[] = [];
-  book.on("resync", ({ delayMs }) => delays.push(delayMs));
+  const delays = delaysOf(book);
   change(0, 12, gone(1000, 950));
   requests[1]!.refuse(new BookError("transport", "Busy", { retryAfterMs: 600_000 }));
   await Promise.resolve();
@@ -491,8 +490,7 @@ test("a short wait does not bring the next check forward", async () => {
 
 test("a request of an earlier connection has no say in the next one", async () => {
   const { book, requests, change, gone, open, sockets } = await live();
-  const delays: number[] = [];
-  book.on("resync", ({ delayMs }) => delays.push(delayMs));
+  const delays = delaysOf(book);
   change(0, 12, gone(1000, 950));
   book.close();
   book.start();
@@ -509,7 +507,6 @@ test("an answer that restarts the book has no say in it", async () => {
   let isMeddling = false;
   const side = (best: number, count: number, size = "1"): Level[] =>
     Array.from({ length: count }, (_, index) => [String(best - index), size]);
-  const delays: number[] = [];
   const book = createOrderBook({
     adapter: {
       ...adapter,
@@ -533,7 +530,7 @@ test("an answer that restarts the book has no say in it", async () => {
     scheduler: time.scheduler,
     transport,
   });
-  book.on("resync", ({ delayMs }) => delays.push(delayMs));
+  const delays = delaysOf(book);
   book.start();
   open(0);
   await Promise.resolve();
@@ -735,17 +732,20 @@ test("the last group of a feed with a fixed depth is left out when it goes on", 
   book.close();
 });
 
-test("the limit of a view cuts off groups in the same way", () => {
+test("a group that ends with the last level of the feed is complete", () => {
   const time = clock();
   const net = network();
   const book = createOrderBook({
     adapter: defineAdapter({
       name: "Own",
       sequence: () => "apply",
-      connect: () => ({ url: "test", parse: (text: string) => [JSON.parse(text) as Frame] }),
+      connect: () => ({
+        url: "test",
+        depth: 4,
+        parse: (text: string) => [JSON.parse(text) as Frame],
+      }),
     }),
     symbol: "X",
-    depthLimit: 4,
     scheduler: time.scheduler,
     transport: net.transport,
   });
@@ -754,7 +754,7 @@ test("the limit of a view cuts off groups in the same way", () => {
   const bids = ["10", "9", "8", "7", "6"].map((price) => [price, "1"]);
   net.send(0, { kind: "snapshot", seq: 1, ts: 1, bids, asks: [] });
   const groups = (grouping: string) => book.getView({ grouping }).bids.map((row) => row.price);
-  // The view ends with 7, so it cannot say how much there is from 6 to 8.
+  // The feed ends with 7, so nobody knows how much there is from 6 to 8.
   expect(groups("2")).toEqual(["10", "8"]);
   expect(groups("7")).toEqual(["7"]);
 });

@@ -74,7 +74,6 @@ function createNotifications(
     status: new Set(),
     error: new Set(),
     update: new Set(),
-    resync: new Set(),
   };
   // The update that listeners have not heard about yet, and the interval it waits for.
   let pending: { cancel?: Cancel; needsFrame?: boolean } | undefined;
@@ -262,11 +261,9 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     transport = {},
     staleMs = 30000,
     intervalMs,
-    depthLimit,
   } = options;
   positive(staleMs, "staleMs");
   if (intervalMs !== undefined) positive(intervalMs, "intervalMs");
-  if (depthLimit !== undefined) positive(depthLimit, "depthLimit");
 
   const market = `${adapter.name} ${symbol}`;
   const now = createClock(scheduler);
@@ -445,11 +442,10 @@ export function createOrderBook<S extends string, O extends object = Record<stri
         reset(
           refused
             ? { state: "error", error }
-            : { state: "resyncing", error, attempt: ++attempt, delayMs, delay: delayMs },
+            : { state: "resyncing", error, attempt: ++attempt, delayMs },
         );
         // A book that will stay empty must not do so without a word.
         if (!emit("error", error) && refused) log(error);
-        if (state.status.state === "resyncing") emit("resync", state.status);
       } finally {
         // In a test, the console can throw. The book goes on all the same. Reset advances once.
         // Any further change means a listener took over the lifecycle.
@@ -805,7 +801,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     }
 
     function createBook({ depth, snapshot, surplus }: Feed) {
-      return new Book(depthLimit, depth, snapshot?.limit, surplus === "gap");
+      return new Book(depth, snapshot?.limit, surplus === "gap");
     }
 
     if (asSpare) {

@@ -6,6 +6,7 @@ import {
   type Adapter,
   type OrderBookOptions,
   type OrderBookView,
+  type SyncStatus,
   type BookError,
 } from "depthbook";
 import { binance, type BinanceOptions, type BinanceSymbol } from "depthbook/binance";
@@ -14,6 +15,12 @@ import { bybit } from "depthbook/bybit";
 import { coinbase } from "depthbook/coinbase";
 import { kraken } from "depthbook/kraken";
 import type { BookInput } from "depthbook/react";
+
+test("a book has the six states that the usage policy promises until the next major version", () => {
+  expectTypeOf<SyncStatus["state"]>().toEqualTypeOf<
+    "idle" | "connecting" | "live" | "resyncing" | "error" | "closed"
+  >();
+});
 
 test("adapter controls symbol and options inference and events narrow", () => {
   const options = {

@@ -230,7 +230,7 @@ test("StrictMode does not repeat a request that was refused at once", async () =
 
 test("a setting that is undefined is the same as one that is missing", async () => {
   const { settings, sockets } = market();
-  const unset = { staleMs: undefined, depthLimit: undefined, intervalMs: undefined };
+  const unset = { staleMs: undefined, intervalMs: undefined };
   const hook = renderHook((options: OrderBookOptions) => useOrderBookConnection(options), {
     initialProps: settings(),
   });
@@ -247,7 +247,6 @@ for (const [name, change] of [
   ["adapter option", { adapterOptions: { depth: 5 } }],
   ["deadline", { staleMs: 5 }],
   ["interval", { intervalMs: 5 }],
-  ["depth", { depthLimit: 5 }],
 ] as [string, Partial<OrderBookOptions>][])
   test(`another ${name} is another connection`, async () => {
     const { settings, sockets, closed } = market();

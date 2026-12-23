@@ -3,7 +3,7 @@ import { Book } from "../src/book.js";
 import { frame, setup } from "./helper.js";
 
 test("orders both sides, replaces quantities, removes zero and promotes reserved depth", () => {
-  const { book, start, send } = setup({ depthLimit: 2 });
+  const { book, start, send } = setup();
   start();
   send(
     frame(1, {
@@ -19,11 +19,11 @@ test("orders both sides, replaces quantities, removes zero and promotes reserved
       ],
     }),
   );
-  const old = book.getView();
+  const old = book.getView({ levels: 2 });
   expect(old.bids.map((row) => row.price)).toEqual(["9", "8"]);
   expect(old.asks.map((row) => row.price)).toEqual(["10", "11"]);
   expect(old).toMatchObject({ spread: 1, mid: 9.5, maxTotal: 6, imbalance: 1 / 11 });
-  expect(book.getView({ levels: 20 })).toBe(old);
+  expect(book.getView({ levels: 2 })).toBe(old);
   send(
     frame(2, {
       bids: [
@@ -41,7 +41,7 @@ test("orders both sides, replaces quantities, removes zero and promotes reserved
     { price: "8.0", size: "2.0", total: 2 },
     { price: "5", size: "1", total: 3 },
   ]);
-  expect(book.getView().asks.map((row) => row.price)).toEqual(["9.5", "10"]);
+  expect(book.getView({ levels: 2 }).asks.map((row) => row.price)).toEqual(["9.5", "10"]);
   expect(old.bids[0]?.price).toBe("9");
 });
 test("non-power-of-ten ticks, exact boundaries, exact decimal sums, top N after grouping", () => {
@@ -98,7 +98,7 @@ test("a message without levels does not make anybody render again", () => {
   expect(book.getView()).not.toBe(view);
 });
 test("feed depth truncates after a batch and snapshot replaces old levels", () => {
-  const data = new Book(Infinity, 2);
+  const data = new Book(2);
   data.apply(
     frame(1, {
       bids: [
@@ -142,7 +142,6 @@ test("rejects unsafe decimal collisions, malformed sizes and invalid projections
   expect(() => data.apply(frame(2, { bids: [["1", "+1"]] }))).toThrow('Invalid size "+1"');
   for (const n of [0, -2, NaN, 1.1])
     expect(() => data.view({ levels: n })).toThrow(`levels must be a positive integer, got ${n}`);
-  expect(() => setup({ depthLimit: 0 })).toThrow("depthLimit must be a positive integer, got 0");
   expect(() => setup({ intervalMs: 0 })).toThrow("intervalMs must be a positive integer, got 0");
   expect(() => setup({ staleMs: 0 })).toThrow("staleMs must be a positive integer, got 0");
   const { book, start, send } = setup();
