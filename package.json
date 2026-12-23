@@ -107,6 +107,7 @@
     "lint": "bun lint --no-script --type-aware --max-warnings 0",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
+    "docs": "bun scripts/api.ts",
     "build": "rm -rf dist && bun build --root ./src src/*.ts src/*.tsx --no-bundle --dts --outdir dist && cp src/assets/styles.css src/assets/styles.css.d.ts dist/",
     "prepublishOnly": "bun run build",
     "site:test": "bun scripts/browser.ts",

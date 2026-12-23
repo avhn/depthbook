@@ -1,0 +1,287 @@
+import { expect, test } from "bun:test";
+import fc from "fast-check";
+import {
+  BookError,
+  createOrderBook,
+  defineAdapter,
+  type Frame,
+  type Scheduler,
+  type Socket,
+} from "depthbook";
+import { clock, network } from "./helper.js";
+
+// Everything that a book calls belongs to somebody else. Any of it may close or restart the book,
+// make a message arrive early or take a long time. Here everything does, at random, while an
+// exchange that mostly behaves sends its updates over a slow network.
+test("a book survives whatever its callbacks do", async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      fc.infiniteStream(fc.nat(99)),
+      fc.boolean(),
+      fc.boolean(),
+      async (dice, hasRest, isImmediate) => {
+        const roll = () => Number(dice.next().value);
+        const chance = (percent: number) => roll() < percent;
+        let isCalm = false;
+        // The book catches what its callbacks throw, so they write down what they find.
+        const problems: unknown[] = [];
+
+        // The market is the size of its best bid after each update. Quiet updates repeat it, and
+        // every other one is larger than all before.
+        const history = [1];
+        const latest = () => history.length - 1;
+        const lagging = () => Math.max(0, latest() - (isCalm ? 0 : roll() % 2));
+        const quiet = chance(50) ? 100 : 30;
+        function read(seq: number, kind: Frame["kind"]): Frame {
+          const isQuiet = kind === "delta" && history[seq] === history[seq - 1];
+          return {
+            kind,
+            seq,
+            ts: seq,
+            bids: isQuiet ? [] : [["9", String(history[seq])]],
+            asks: kind === "delta" ? [] : [["11", "1"]],
+            ...(chance(20) && { checksum: isCalm || chance(97) ? 1 : 2 }),
+          };
+        }
+        const updates = (from: number) =>
+          history.slice(from).map((_, index) => read(from + index, "delta"));
+
+        // What the exchange has sent on each connection and the network has not delivered yet.
+        const mail = new Map<Socket, string[]>();
+        function move() {
+          const first = history.length;
+          for (let count = roll() % 3; count >= 0; count--) {
+            history.push(chance(quiet) ? history.at(-1)! : history.length + 1);
+          }
+          const message = JSON.stringify(updates(first));
+          for (const messages of mail.values()) if (isCalm || chance(98)) messages.push(message);
+        }
+        function subscribe(socket: Socket) {
+          const seq = lagging();
+          const first = [read(seq, "snapshot"), ...updates(seq + 1)];
+          mail.set(socket, hasRest ? [] : [JSON.stringify(first)]);
+        }
+        function deliver(socket: Socket | undefined) {
+          const data = socket && mail.get(socket)?.shift();
+          if (data) socket.onmessage?.({ data });
+        }
+
+        // Whoever speaks last wins, also when one call happens inside another.
+        let wanted = false;
+        function start() {
+          wanted = true;
+          book.start();
+        }
+        function close() {
+          wanted = false;
+          book.close();
+        }
+        let nesting = 0;
+        function meddle() {
+          check();
+          if (isCalm || nesting > 2 || !chance(3)) return;
+          nesting++;
+          try {
+            if (chance(40)) deliver(net.sockets.at(-1 - (roll() % 2)));
+            if (chance(20)) time.advance(roll());
+            if (chance(40)) close();
+            if (chance(40)) start();
+          } catch (error) {
+            problems.push(error);
+          }
+          nesting--;
+        }
+        // An exchange can also turn the market down, which ends the attempts like close() does.
+        function answer<T>(give: () => T) {
+          const before = book.getSnapshot();
+          meddle();
+          if (isCalm || book.getSnapshot() !== before || !chance(1)) return give();
+          wanted = false;
+          throw new BookError("rejected", "Unknown symbol");
+        }
+
+        const time = clock();
+        const screen = clock();
+        const planned =
+          ({ scheduler }: { scheduler: Scheduler }): Scheduler["after"] =>
+          (ms, run) => {
+            meddle();
+            const cancel = scheduler.after(ms, run);
+            return () => {
+              cancel();
+              meddle();
+            };
+          };
+        const net = network();
+        const book = createOrderBook({
+          adapter: defineAdapter({
+            name: "test",
+            connect: () =>
+              answer(() => ({
+                url: "test",
+                ping: "ping",
+                subscribe: ["log in", "subscribe"],
+                parse: (text: string) =>
+                  answer(() => (text === "pong" ? [] : (JSON.parse(text) as Frame[]))),
+                ...(hasRest && {
+                  snapshot: {
+                    url: "rest",
+                    parse: (seq: unknown) => answer(() => read(Number(seq), "snapshot")),
+                  },
+                }),
+              })),
+            sequence(previous, { seq }, first) {
+              if (!wanted) problems.push("Asked about an update after closing");
+              meddle();
+              if (first && seq <= previous) return "drop";
+              return seq === previous + 1 ? "apply" : "gap";
+            },
+            checksum() {
+              if (!wanted) problems.push("Asked for a checksum after closing");
+              meddle();
+              return 1;
+            },
+          }),
+          symbol: "X",
+          staleMs: 100,
+          scheduler: {
+            after: planned(time),
+            frame(run) {
+              if (isImmediate) run();
+              else planned(screen)(16, run);
+            },
+            random() {
+              meddle();
+              return roll() / 100;
+            },
+          },
+          transport: {
+            socket(url) {
+              meddle();
+              net.transport.socket!(url);
+              const socket = net.sockets.at(-1)!;
+              socket.send = (text) => {
+                if (socket.closed) problems.push(`Sent ${text} after closing`);
+                if (text === "subscribe") subscribe(socket);
+                if (text === "ping") mail.get(socket)!.push("pong");
+                meddle();
+                // Some answers come before send() returns.
+                if (chance(20)) deliver(socket);
+              };
+              socket.close = () => {
+                socket.closed = true;
+                socket.onclose?.({ code: 1000 });
+                meddle();
+              };
+              return socket;
+            },
+            fetch(_url, signal) {
+              if (signal.aborted) problems.push("Asked for a snapshot after closing");
+              meddle();
+              signal.addEventListener("abort", meddle);
+              // The market can move on while this is on its way.
+              if (isCalm || chance(97)) return Promise.resolve(lagging());
+              return Promise.reject(new Error("Offline"));
+            },
+          },
+        });
+        let renders = 0;
+        // Two of each, because the first one can change what the second is about to hear.
+        for (let index = 0; index < 2; index++) {
+          let heard = -1;
+          book.on("update", (snapshot) => {
+            renders++;
+            if (snapshot !== book.getSnapshot()) problems.push("Late update");
+            if (snapshot.version <= heard) problems.push("The same update twice");
+            heard = snapshot.version;
+            meddle();
+          });
+          for (const event of ["status", "resync"] as const) {
+            book.on(event, (status) => {
+              if (status !== book.getSnapshot().status) problems.push(`Late ${status.state}`);
+              meddle();
+            });
+          }
+          book.on("error", () => meddle());
+        }
+
+        // True at any moment, even in the middle of a change: a live book shows what the market
+        // was at its sequence number and never goes back, and any other shows nothing.
+        let newest = 0;
+        function check() {
+          const { status, seq } = book.getSnapshot();
+          const isLive = status.state === "live";
+          const shown = Number(book.getView().bids[0]?.size ?? 0);
+          const right = isLive ? history[seq ?? -1] : 0;
+          if (shown !== right) problems.push(`${status.state} at ${seq}: ${shown}, not ${right}`);
+          if (isLive && shown < newest) problems.push(`Went back from ${newest} to ${shown}`);
+          newest = shown;
+        }
+        // True once a call has returned.
+        function checkSettled() {
+          check();
+          expect(problems).toEqual([]);
+          expect(screen.tasks.size).toBeLessThanOrEqual(1);
+          const { state } = book.getSnapshot().status;
+          const connections = net.sockets.filter((socket) => !socket.closed).length;
+          if (!wanted) {
+            expect(["closed", "error"]).toContain(state);
+            expect([connections, time.tasks.size]).toEqual([0, 0]);
+            return;
+          }
+          expect(["idle", "closed", "error", "stale"]).not.toContain(state);
+          const [fewest, most] = state === "resyncing" ? [0, 0] : [1, state === "live" ? 2 : 1];
+          expect(connections).toBeGreaterThanOrEqual(fewest);
+          expect(connections).toBeLessThanOrEqual(most);
+          // Something always comes next, a deadline or another attempt.
+          expect(time.tasks.size).toBeGreaterThan(0);
+        }
+
+        const opened = new Set<Socket>();
+        function open(socket: Socket) {
+          opened.add(socket);
+          socket.onopen?.();
+        }
+        start();
+        checkSettled();
+        for (let step = 0; step < 100; step++) {
+          const current = net.sockets.filter((socket) => !socket.closed);
+          // Now and then a connection that should be gone still has something to say.
+          const talking = current.length && chance(95) ? current : net.sockets;
+          const socket = talking[roll() % talking.length];
+          const { status } = book.getSnapshot();
+          const action = roll();
+          if (!wanted && chance(50)) start();
+          else if (status.state === "resyncing" && chance(50)) time.advance(status.delay);
+          else if (action < 1) close();
+          else if (action < 21) time.advance(roll() / 2);
+          else if (action < 27) screen.advance(16);
+          else if (action < 40) await Promise.resolve();
+          else if (action < 50) move();
+          else if (!socket) continue;
+          else if (!opened.has(socket)) open(socket);
+          else if (action < 51) socket.onclose?.({ code: 1006 });
+          else deliver(socket);
+          checkSettled();
+        }
+
+        // Whatever happened, the next start brings the book back and tells everybody.
+        isCalm = true;
+        close();
+        screen.advance(16);
+        renders = 0;
+        start();
+        const socket = net.sockets.at(-1)!;
+        open(socket);
+        await Promise.resolve();
+        while (mail.get(socket)!.length) deliver(socket);
+        checkSettled();
+        expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: latest() });
+        screen.advance(16);
+        if (isImmediate) expect(renders).toBeGreaterThan(2);
+        else expect(renders).toBe(2);
+      },
+    ),
+    { numRuns: Number(process.env.RUNS ?? 1000) },
+  );
+});

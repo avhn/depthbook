@@ -11,17 +11,33 @@ import { positive } from "./book.js";
 function local(): Socket {
   return { onopen: null, onerror: null, onclose: null, onmessage: null, send() {}, close() {} };
 }
-/** Manual single-connection socket. Send recorded JSON objects after opening.
- * @example const replay = createReplay(); book.start(); replay.open(); replay.send(frame);
+/** A connection that you play by hand. Everything acts on the newest one the book has opened.
+ * @example
+ * book.start();
+ * replay.open();
+ * replay.send(message);
+ * replay.disconnect();
  */
 export interface Replay {
+  /** Pass it to `createOrderBook`. Use one replay per book. */
   readonly transport: Transport;
+  /** Open the connection. The book now subscribes and asks for its REST snapshot, if any. */
   readonly open: () => void;
+  /** Deliver one message: recorded text, or an object that is sent as JSON. Kraken needs the
+   * text, because its checksum counts the zeros in it. */
   readonly send: (message: unknown) => void;
+  /** Break the connection. The book opens a new one after its retry delay. */
   readonly disconnect: () => void;
 }
-/** Build a deterministic transport for any public adapter, optionally with decoded REST data.
- * @example const { transport, open, send } = createReplay(fixture.rest);
+/** Replay recorded messages through any adapter. `rest` answers every snapshot request, one
+ * microtask later. Of the built-in adapters only Binance needs it.
+ * @example
+ * const replay = createReplay();
+ * const book = createOrderBook({
+ *   adapter: okx,
+ *   symbol: "BTC-USDT",
+ *   transport: replay.transport,
+ * });
  */
 export function createReplay(rest?: unknown): Replay {
   let socket = local();
@@ -39,17 +55,27 @@ export function createReplay(rest?: unknown): Replay {
     disconnect: () => socket.onclose?.(),
   };
 }
-/** Mutable simulation controls. Rate targets updates per second; volatility is ticks per step.
- * @example feed.setRate(30); feed.injectGap();
+/** A simulated market and its controls.
+ * @example
+ * feed.setRate(30);
+ * feed.injectGap();
  */
 export interface MockFeed {
+  /** Pass it to `createOrderBook` or to a hook. */
   readonly options: OrderBookOptions<"MOCK">;
+  /** Updates per second, a positive integer. 12 at first. */
   readonly setRate: (rate: number) => void;
+  /** Largest price move per update, a positive integer. 2 at first. */
   readonly setVolatility: (ticks: number) => void;
+  /** Lose the next update. The book notices, hides its prices and recovers. */
   readonly injectGap: () => void;
 }
-/** Create an offline two-sided random walk with optional seeded randomness.
- * @example const feed=createMockFeed();const book=createOrderBook(feed.options);
+/** Simulate a market without a network: 240 levels per side that drift at random. Pass your
+ * own random numbers, from 0 up to but not including 1, to get the same market every time.
+ * @example
+ * const feed = createMockFeed();
+ * const book = createOrderBook(feed.options);
+ * book.start();
  */
 export function createMockFeed(random: () => number = Math.random): MockFeed {
   let rate = 12,
@@ -140,10 +166,10 @@ export function createMockFeed(random: () => number = Math.random): MockFeed {
   return {
     options: { adapter, symbol: "MOCK", transport },
     setRate(value) {
-      rate = positive(value);
+      rate = positive(value, "rate");
     },
     setVolatility(value) {
-      volatility = positive(value);
+      volatility = positive(value, "volatility");
     },
     injectGap() {
       skip = true;

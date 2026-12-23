@@ -89,6 +89,6 @@ for (const base of ["BTC", "ETH"] as const) {
   await record(`binance-${base}`, binance.connect(`${base}USDT`, { limit: 20 }));
   await record(`okx-${base}`, okx.connect(`${base}-USDT`));
   await record(`coinbase-${base}`, coinbase.connect(`${base}-USD`));
-  await record(`kraken-${base}`, kraken.connect(`${base}/USD`));
+  await record(`kraken-${base}`, kraken.connect(`${base}/USD`, { depth: 10 }));
   await record(`bybit-${base}`, bybit.connect(`${base}USDT`));
 }

@@ -1,15 +1,18 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, parse, string } from "./wire.js";
+import { array, integer, invalid, object, parse, refused, reject, string } from "./wire.js";
 
-/** Uppercase Bybit spot pair with a common quote asset.
- * @example const symbol: BybitSymbol = 'ETHUSDT';
+/** Uppercase spot pair with no separator. A pair that does not exist fails as `rejected`.
+ * @example
+ * const symbol: BybitSymbol = "ETHUSDT";
  */
-export type BybitSymbol =
-  `${Uppercase<string>}${"USDT" | "USDC" | "BTC" | "ETH" | "EUR" | "BRL" | "TRY"}`;
-/** Number of levels per side. Depth 1 is snapshot-only. Defaults to 50.
- * @example const options: BybitOptions = {depth:200};
+// The second form is no extra pair. It keeps `${asset}USDT` from widening to string.
+export type BybitSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
+/** How much of the book to follow.
+ * @example
+ * const options: BybitOptions = { depth: 200 };
  */
 export interface BybitOptions {
+  /** Levels per side, 50 by default. Bybit updates deeper books less often. */
   readonly depth?: 1 | 50 | 200 | 1000;
 }
 
@@ -47,15 +50,19 @@ function parseSide(
     else prices.delete(key);
     rows.push([price, size]);
   }
-  if (prices.size > depth) invalid("Bybit depth exceeded");
+  if (prices.size > depth) invalid(`Expected at most ${depth} levels per side`);
   return { prices, rows };
 }
 
-/** Public v5 spot orderbook. Frame seq is update ID u: drop duplicate deltas and
- * resync on regression. Neither u nor the cross-depth seq is promised to advance
- * by one. Every new snapshot replaces the book, including u=1 after a restart and
- * repeated level-1 snapshots. Bybit does not publish a checksum.
- * @example createOrderBook({adapter:bybit,symbol:'BTCUSDT',adapterOptions:{depth:50}});
+/** Bybit spot v5 `orderbook` channel. Update numbers have to grow, but Bybit does not promise
+ * that they grow by one, so a lost message can go unnoticed. A new snapshot replaces the book,
+ * for example after Bybit restarts.
+ * @example
+ * const book = createOrderBook({
+ *   adapter: bybit,
+ *   symbol: "BTCUSDT",
+ *   adapterOptions: { depth: 200 },
+ * });
  */
 export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
   name: "Bybit",
@@ -66,8 +73,10 @@ export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
     return seq === previous ? "drop" : "gap";
   },
   connect(symbol, { depth = 50 } = {}) {
-    if (!/^[A-Z0-9]+$/.test(symbol)) invalid("Invalid Bybit symbol");
-    if (![1, 50, 200, 1000].includes(depth)) invalid("Invalid Bybit depth");
+    if (!/^[\p{Lu}\p{Lo}\p{N}]+$/u.test(symbol)) reject("Expected a symbol such as BTCUSDT");
+    if (![1, 50, 200, 1000].includes(depth)) {
+      reject(`Depth must be 1, 50, 200 or 1000, got ${String(depth)}`);
+    }
     const topic = `orderbook.${depth}.${symbol}`;
     let bidPrices = new Map<number, string>();
     let askPrices = new Map<number, string>();
@@ -78,7 +87,7 @@ export const bybit = defineAdapter<BybitSymbol, BybitOptions>({
       ping: JSON.stringify({ op: "ping" }),
       parse(text) {
         const message = parse(text);
-        if (message.success === false) invalid(String(message.ret_msg));
+        if (message.success === false) refused(message.ret_msg, /^Invalid symbol/);
         if (message.success === true && (message.op === "subscribe" || message.op === "ping")) {
           return [];
         }

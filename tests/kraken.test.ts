@@ -50,6 +50,7 @@ for (const [asset, bid, ask, size] of [
     const book = createOrderBook({
       adapter: kraken,
       symbol: `${asset}/USD`,
+      adapterOptions: { depth: 10 },
       transport: replay.transport,
       scheduler: clock().scheduler,
     });
@@ -78,6 +79,7 @@ test("Kraken checks raw reserve levels and hides prices on a missing update", as
   const book = createOrderBook({
     adapter: kraken,
     symbol: "BTC/USD",
+    adapterOptions: { depth: 10 },
     depthLimit: 1,
     scheduler: clock().scheduler,
     transport: replay.transport,
@@ -110,6 +112,7 @@ function message(data: unknown = item, type = "snapshot") {
 test("Kraken preserves raw tokens, counts only book messages and isolates connections", () => {
   const feed = kraken.connect("BTC/USD");
   expect(feed.url).toBe("wss://ws.kraken.com/v2");
+  expect(feed.subscribe?.[0]).toContain('"depth":100');
   expect(feed.parse('{"method":"subscribe","success":true}')).toEqual([]);
   expect(feed.parse('{"channel":"status"}')).toEqual([]);
   const raw = message({ ...item, bids: [{ price: 10, qty: 1 }] }).replace(

@@ -1,18 +1,24 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, rfc3339, string } from "./wire.js";
+import { array, integer, invalid, object, refused, reject, rfc3339, string } from "./wire.js";
 
-/** Kraken v2 spot pair, with BTC rather than XBT.
- * @example const symbol: KrakenSymbol = 'BTC/USD';
+/** Uppercase spot pair with a slash. Bitcoin is BTC here, not XBT. A pair that does not exist
+ * fails as `rejected`.
+ * @example
+ * const symbol: KrakenSymbol = "BTC/USD";
  */
 export type KrakenSymbol = `${Uppercase<string>}/${Uppercase<string>}`;
-/** Number of price levels per side. Defaults to 10.
- * @example const options: KrakenOptions = {depth:100};
+/** How much of the book to follow.
+ * @example
+ * const options: KrakenOptions = { depth: 500 };
  */
 export interface KrakenOptions {
+  /** Levels per side, 100 by default. */
   readonly depth?: 10 | 25 | 100 | 500 | 1000;
 }
-/** Unsigned IEEE CRC32 over the best 10 raw asks, then bids. Preserve trailing zeros.
- * @example krakenChecksum([["45283.5","0.10000000"]],[["45285.2","0.00100000"]]);
+/** Kraken's checksum: an unsigned CRC32 over the best 10 asks and then the best 10 bids. Pass
+ * prices and sizes exactly as Kraken wrote them, because trailing zeros count.
+ * @example
+ * const checksum = krakenChecksum([["45283.5", "0.10000000"]], [["45285.2", "0.00100000"]]);
  */
 export function krakenChecksum(bids: readonly Level[], asks: readonly Level[]): number {
   const digits = (value: string) => value.replace(".", "").replace(/^0+/, "");
@@ -35,8 +41,10 @@ export function krakenChecksum(bids: readonly Level[], asks: readonly Level[]): 
 // Kraken checksums include trailing zeros that a parsed number cannot recover.
 function preserveDecimal(key: string, value: unknown, context?: { source?: string }) {
   if (key !== "price" && key !== "qty") return value;
-  if (typeof value !== "number") invalid("Expected a Kraken number token");
-  if (!context?.source) invalid("Kraken requires JSON.parse reviver source support");
+  if (typeof value !== "number") invalid(`Expected a number for "${key}"`);
+  if (!context?.source) {
+    reject("Checksums need a runtime whose JSON.parse passes source text to its reviver");
+  }
   const raw = context.source;
   if (raw.length > 100 || !/^\d+(?:\.\d+)?$/.test(raw) || (key === "price" && !value)) invalid();
   return raw;
@@ -73,19 +81,26 @@ function trim(prices: Map<number, string>, rows: Level[], depth: number, directi
   }
 }
 
-/** Public v2 book. Kraken has no wire sequence: seq counts book messages per connection
- * from 1. Only the top-10 checksum detects divergence, not the local counter. Replay
- * raw JSON text with JSON.parse reviver source support to retain fixed-point precision.
- * @example createOrderBook({adapter:kraken,symbol:'ETH/USD',adapterOptions:{depth:25}});
+/** Kraken spot v2 `book` channel. Every message carries a checksum over the ten best levels,
+ * and the book has to match it. Kraken sends no sequence, so `seq` counts the book messages of
+ * the connection. A replay needs the original JSON text, because the zeros in it count.
+ * @example
+ * const book = createOrderBook({
+ *   adapter: kraken,
+ *   symbol: "ETH/USD",
+ *   adapterOptions: { depth: 25 },
+ * });
  */
 export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
   name: "Kraken",
   feedDepth: 1000,
   checksum: krakenChecksum,
   sequence: (previous, delta) => (delta.seq === previous + 1 ? "apply" : "gap"),
-  connect(symbol, { depth = 10 } = {}) {
-    if (!/^[A-Z0-9]+\/[A-Z0-9]+$/.test(symbol)) invalid("Invalid Kraken symbol");
-    if (![10, 25, 100, 500, 1000].includes(depth)) invalid("Invalid Kraken depth");
+  connect(symbol, { depth = 100 } = {}) {
+    if (!/^[A-Z0-9]+\/[A-Z0-9]+$/.test(symbol)) reject("Expected a symbol such as BTC/USD");
+    if (![10, 25, 100, 500, 1000].includes(depth)) {
+      reject(`Depth must be 10, 25, 100, 500 or 1000, got ${String(depth)}`);
+    }
     const params = { channel: "book", symbol: [symbol], depth, snapshot: true };
     const bidPrices = new Map<number, string>();
     const askPrices = new Map<number, string>();
@@ -95,7 +110,7 @@ export const kraken = defineAdapter<KrakenSymbol, KrakenOptions>({
       subscribe: [JSON.stringify({ method: "subscribe", params })],
       parse(text) {
         const message = parse(text);
-        if (message.success === false) invalid(String(message.error));
+        if (message.success === false) refused(message.error, /^Currency pair not supported/);
         if (message.channel === "heartbeat" || message.channel === "status") return [];
         if (message.method === "subscribe" && message.success === true) return [];
         if (message.channel !== "book") invalid();

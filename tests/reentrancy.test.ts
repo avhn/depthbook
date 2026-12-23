@@ -139,6 +139,26 @@ test("throwing cancellation reports an error without restoring live data", () =>
   expect(errors).toEqual(["transport:closed:0"]);
 });
 
+test("an error that closes the book when it is read does not bring the book back", () => {
+  const { book, tasks, advance } = setup({
+    adapter: {
+      ...adapter,
+      connect() {
+        throw Object.defineProperty(new Error(), "message", {
+          get() {
+            book.close();
+            return "Offline";
+          },
+        });
+      },
+    },
+  });
+  book.start();
+  advance(16);
+  expect(book.getSnapshot().status.state).toBe("closed");
+  expect(tasks.size).toBe(0);
+});
+
 test("a nested close supersedes resyncing for remaining listeners", () => {
   const { book, start, send } = setup();
   const received: SyncStatus["state"][] = [];
@@ -156,6 +176,71 @@ test("a nested close supersedes resyncing for remaining listeners", () => {
   expect(mismatches).toEqual([]);
   expect(received.slice(-2)).toEqual(["error", "closed"]);
 });
+test("a listener never gets an update from before another one closed the book", () => {
+  const { scheduler } = clock();
+  for (const isImmediate of [false, true]) {
+    const { book, start, send, advance } = setup(
+      isImmediate ? { scheduler: { ...scheduler, frame: (run) => run() } } : {},
+    );
+    const seen: [version: number, state: string][] = [];
+    book.on("update", ({ status }) => {
+      if (status.state === "live") book.close();
+    });
+    book.on("update", ({ version, status }) => seen.push([version, status.state]));
+    start();
+    send(frame(1));
+    advance(32);
+    expect(seen.at(-1)).toEqual([book.getSnapshot().version, "closed"]);
+    expect(seen.map(([, state]) => state)).not.toContain("live");
+    expect(new Set(seen.map(([version]) => version)).size).toBe(seen.length);
+  }
+});
+
+test("a book that is closed while a message is read or a retry is planned stays closed", async () => {
+  // The answer to a ping would make this book live, or keep it live.
+  for (const live of [false, true]) {
+    const reading = setup({
+      adapter: {
+        ...adapter,
+        connect: () => ({
+          url: "test",
+          snapshot: { url: "rest", parse: () => frame(1) },
+          parse(text) {
+            if (text !== "bye") return adapter.connect("X").parse(text);
+            reading.book.close();
+            return [];
+          },
+        }),
+      },
+    });
+    reading.start();
+    await Promise.resolve();
+    if (live) reading.send(frame(2));
+    expect(reading.book.getSnapshot().status.state).toBe(live ? "live" : "replaying");
+    reading.send("bye");
+    reading.advance(16);
+    expect(reading.book.getSnapshot().status.state).toBe("closed");
+    expect(reading.tasks.size).toBe(0);
+  }
+
+  for (const step of ["random", "after"] as const) {
+    const planning = setup();
+    planning.start();
+    planning.send(frame(1));
+    const original = planning.scheduler[step] as (...values: unknown[]) => unknown;
+    Object.assign(planning.scheduler, {
+      [step](...values: unknown[]) {
+        planning.book.close();
+        return original(...values);
+      },
+    });
+    planning.disconnect();
+    planning.advance(16);
+    expect(planning.tasks.size, step).toBe(0);
+    expect(planning.book.getSnapshot().status.state, step).toBe("closed");
+  }
+});
+
 for (const failOn of ["subscribe", "ping"])
   test(`synchronous error in ${failOn} cannot leave sends or heartbeats running`, () => {
     const ws = socket(),
@@ -177,6 +262,7 @@ for (const failOn of ["subscribe", "ping"])
     });
     book.start();
     ws.onopen?.();
+    ws.onmessage?.({ data: JSON.stringify(frame(1)) });
     if (failOn === "ping") advance(15000);
     expect(book.getSnapshot().status.state).toBe("resyncing");
     book.close();

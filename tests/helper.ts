@@ -3,6 +3,8 @@ import {
   defineAdapter,
   type Frame,
   type Scheduler,
+  type Socket,
+  type Transport,
   type OrderBookOptions,
 } from "depthbook";
 import { createReplay } from "depthbook/testing";
@@ -27,9 +29,42 @@ export function clock() {
       tasks.delete(next);
       next.run();
     }
-    now = end;
+    // What runs here can let more time pass.
+    now = Math.max(now, end);
   }
-  return { scheduler, advance, tasks };
+  return { scheduler, advance, tasks, now: () => now };
+}
+
+/** A transport that keeps every socket it opens, because a quiet book has two at a time. */
+export function network(fetch: Transport["fetch"] = () => new Promise(() => {})) {
+  const sockets: (Socket & { url: string; sent: string[]; closed: boolean })[] = [];
+  const transport: Transport = {
+    fetch,
+    socket(url) {
+      const socket = {
+        url,
+        sent: [] as string[],
+        closed: false,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(text: string) {
+          socket.sent.push(text);
+        },
+        close() {
+          socket.closed = true;
+        },
+      };
+      sockets.push(socket);
+      return socket;
+    },
+  };
+  function send(index: number, message: unknown) {
+    const data = typeof message === "string" ? message : JSON.stringify(message);
+    sockets[index]!.onmessage?.({ data });
+  }
+  return { transport, sockets, open: (index: number) => sockets[index]!.onopen?.(), send };
 }
 export const adapter = defineAdapter({
   name: "test",
@@ -49,13 +84,15 @@ export function frame(seq: number, overrides: Partial<Frame> = {}): Frame {
 export function setup(options: Partial<OrderBookOptions> = {}) {
   const time = clock(),
     replay = createReplay();
-  const book = createOrderBook({
+  // Say the type, because TypeScript infers either adapter here, depending on what it saw first.
+  const market: OrderBookOptions = {
     adapter,
     symbol: "X",
     scheduler: time.scheduler,
     transport: replay.transport,
     ...options,
-  });
+  };
+  const book = createOrderBook(market);
   function start() {
     book.start();
     replay.open();

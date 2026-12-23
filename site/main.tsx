@@ -63,17 +63,14 @@ function market(source: Source, asset: Asset) {
       return connectMarket({ adapter: coinbase, symbol: `${asset}-USD` });
   }
 }
-// Showcase only: remove the frame boundary without changing the mock or the store.
+// For comparison: render after every single update instead of once per frame.
 const immediate: Scheduler = {
   random: Math.random,
   after(ms, run) {
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   },
-  // @ts-expect-error A synchronous frame must leave no pending cancel handle in the store.
-  frame(run) {
-    run();
-  },
+  frame: (run) => run(),
 };
 
 // Keep the readout outside the profiled subtree so sampling never counts as a chart commit.

@@ -1,17 +1,24 @@
 import type { OrderBookView } from "./types.js";
 
-/** Display callbacks for ladder rows. Raw price and size use strings, totals use numbers.
- * @example const format: LadderFormat = {formatPrice: price => `$${price}`};
+/** How to print prices and sizes. It changes what is shown, never what is sorted or compared.
+ * @example
+ * const format: LadderFormat = { formatPrice: (price) => `$${price}` };
  */
 export interface LadderFormat {
+  /** Receives the price text of the view. Without it the text is shown unchanged. */
   readonly formatPrice?: (price: string) => string;
+  /** Receives a size as text, or a running total as a number. */
   readonly formatSize?: (quantity: string | number) => string;
 }
-/** Fixed decimal places, independently inferred from visible rows when omitted.
- * @example const decimals: LadderDecimals = {price:2,size:5};
+/** How many decimal places to print, each from 0 to 100. One that you leave out is the largest
+ * number of places in any row of the view.
+ * @example
+ * const decimals: LadderDecimals = { price: 2, size: 5 };
  */
 export interface LadderDecimals {
+  /** Places for prices. */
   readonly price?: number;
+  /** Places for sizes and totals. */
   readonly size?: number;
 }
 
@@ -46,8 +53,11 @@ function fixed(value: string | number, digits: number) {
   return digits ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text;
 }
 
-/** Build fixed decimal display callbacks for both sides. Does not alter raw values or keys.
- * @example const format = createLadderFormat(view,{price:2,size:4});
+/** Print every row with the same number of decimals, so that the columns line up. Name the
+ * places yourself if they should not change with the visible levels.
+ * @example
+ * const format = createLadderFormat(view, { price: 2, size: 4 });
+ * return <OrderBookLadder view={view} {...format} />;
  */
 export function createLadderFormat(
   view: OrderBookView,

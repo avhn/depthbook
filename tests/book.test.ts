@@ -102,13 +102,20 @@ test("rejects unsafe decimal collisions, malformed sizes and invalid projections
         ],
       }),
     ),
-  ).toThrow("precision");
+  ).toThrow("Price 9007199254740993 has more digits than a number can tell apart");
   for (const value of ["-1", "a", "1e-4", "0", "", "1."])
-    expect(() => data.view({ grouping: value })).toThrow();
-  for (const n of [0, -2, NaN, 1.1]) expect(() => data.view({ levels: n })).toThrow();
-  expect(() => setup({ depthLimit: 0 })).toThrow();
-  expect(() => setup({ intervalMs: 0 })).toThrow();
-  expect(() => setup({ staleMs: 0 })).toThrow();
+    expect(() => data.view({ grouping: value })).toThrow(
+      `Invalid grouping "${value}", use decimal text such as "0.5"`,
+    );
+  // @ts-expect-error a number is an easy mistake here
+  expect(() => data.view({ grouping: 0.5 })).toThrow("Invalid grouping 0.5, use decimal text");
+  expect(() => data.apply(frame(2, { bids: [["1e5", "1"]] }))).toThrow('Invalid price "1e5"');
+  expect(() => data.apply(frame(2, { bids: [["1", "+1"]] }))).toThrow('Invalid size "+1"');
+  for (const n of [0, -2, NaN, 1.1])
+    expect(() => data.view({ levels: n })).toThrow(`levels must be a positive integer, got ${n}`);
+  expect(() => setup({ depthLimit: 0 })).toThrow("depthLimit must be a positive integer, got 0");
+  expect(() => setup({ intervalMs: 0 })).toThrow("intervalMs must be a positive integer, got 0");
+  expect(() => setup({ staleMs: 0 })).toThrow("staleMs must be a positive integer, got 0");
   const { book, start, send } = setup();
   start();
   send(frame(1));

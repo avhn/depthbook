@@ -1,8 +1,19 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, object, parse, rfc3339, string } from "./wire.js";
+import {
+  array,
+  integer,
+  invalid,
+  object,
+  parse,
+  refused,
+  reject,
+  rfc3339,
+  string,
+} from "./wire.js";
 
-/** Coinbase Advanced Trade product ID.
- * @example const symbol: CoinbaseSymbol = 'BTC-USD';
+/** Uppercase product with a hyphen. One that does not exist fails as `rejected`.
+ * @example
+ * const symbol: CoinbaseSymbol = "BTC-USD";
  */
 export type CoinbaseSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
 
@@ -15,8 +26,18 @@ function appendUpdates(updates: unknown, bids: Level[], asks: Level[]) {
   }
 }
 
-/** Public Advanced Trade level2. Connection sequence includes subscription and heartbeat frames.
- * @example createOrderBook({adapter:coinbase,symbol:'BTC-USD'});
+// Coinbase does not call an unknown product an error. It confirms an empty subscription.
+function subscribedToNothing(events: unknown) {
+  return array(events ?? []).some((event) => {
+    const { subscriptions } = object(event);
+    return subscriptions !== undefined && Object.keys(object(subscriptions)).length === 0;
+  });
+}
+
+/** Coinbase Advanced Trade `level2` channel, with every level of the book. One sequence counts
+ * all messages of the connection, including heartbeats and subscription notices.
+ * @example
+ * const book = createOrderBook({ adapter: coinbase, symbol: "BTC-USD" });
  */
 export const coinbase = defineAdapter<CoinbaseSymbol>({
   name: "Coinbase",
@@ -30,14 +51,18 @@ export const coinbase = defineAdapter<CoinbaseSymbol>({
       ),
       parse(text) {
         const message = parse(text);
-        if (message.type === "error") invalid(String(message.message));
+        if (message.type === "error") refused(message.message);
         const seq = integer(message.sequence_num);
         const ts = rfc3339(message.timestamp);
         const bids: Level[] = [];
         const asks: Level[] = [];
-        // After the snapshot, skipping control messages would create false sequence gaps.
         if (message.channel === "subscriptions" || message.channel === "heartbeats") {
-          return hasSnapshot ? [{ kind: "delta", seq, ts, bids, asks }] : [];
+          // After the snapshot, skipping control messages would create false sequence gaps.
+          if (hasSnapshot) return [{ kind: "delta", seq, ts, bids, asks }];
+          if (message.channel === "subscriptions" && subscribedToNothing(message.events)) {
+            reject("Unknown product");
+          }
+          return [];
         }
         if (message.channel !== "l2_data") invalid();
 

@@ -1,7 +1,20 @@
 import { BookError, type Level } from "./types.js";
 
-export function invalid(message = "Malformed public market data"): never {
+export function invalid(message = "Unexpected market data"): never {
   throw new BookError("invalid", message);
+}
+
+/** The same symbol, options or runtime would fail again, so the book has to stop. */
+export function reject(message: string): never {
+  throw new BookError("rejected", message);
+}
+
+// An exchange also answers with errors that pass, such as rate limits. Give up only on the
+// ones that are known to be final.
+export function refused(reason: unknown, final?: RegExp): never {
+  const text = String(reason);
+  if (final?.test(text)) reject(text);
+  throw new BookError("transport", text);
 }
 
 export function object(value: unknown): Record<string, unknown> {

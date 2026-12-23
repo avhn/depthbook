@@ -10,7 +10,10 @@ import {
 } from "depthbook";
 import { binance, type BinanceOptions, type BinanceSymbol } from "depthbook/binance";
 import { okx } from "depthbook/okx";
+import { bybit } from "depthbook/bybit";
 import { coinbase } from "depthbook/coinbase";
+import { kraken } from "depthbook/kraken";
+import type { BookInput } from "depthbook/react";
 
 test("adapter controls symbol and options inference and events narrow", () => {
   const options = {
@@ -54,4 +57,36 @@ test("adapter controls symbol and options inference and events narrow", () => {
     book.getView().asks[0]!.size = "1";
   };
   expectTypeOf(readonlyCheck).toBeFunction();
+});
+
+test("symbols can be put together from typed parts", () => {
+  const assets = ["BTC", "ETH"] as const;
+  const quote = "USDC" as Uppercase<string>;
+  for (const asset of assets) {
+    createOrderBook({ adapter: binance, symbol: `${asset}USDT` });
+    createOrderBook({ adapter: bybit, symbol: `${asset}${quote}` });
+    createOrderBook({ adapter: kraken, symbol: `${asset}/EUR` });
+  }
+  createOrderBook({ adapter: binance, symbol: quote });
+  const typed: string = "btc";
+  // @ts-expect-error text from elsewhere may be lowercase
+  createOrderBook({ adapter: binance, symbol: `${typed}USDT` });
+  createOrderBook({ adapter: binance, symbol: `${typed}usdt`.toUpperCase() as BinanceSymbol });
+});
+
+test("markets of different exchanges fit in one list or prop", () => {
+  const markets: OrderBookOptions[] = [
+    { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 100 } },
+    { adapter: kraken, symbol: "BTC/USD", adapterOptions: { depth: 500 } },
+    { adapter: okx, symbol: "BTC-USDT" },
+  ];
+  expectTypeOf(markets.map((market) => createOrderBook(market))).toEqualTypeOf<OrderBook[]>();
+  expectTypeOf(markets[0]!).toExtend<BookInput>();
+  expectTypeOf(createOrderBook(markets[0]!)).toExtend<BookInput>();
+  // Without options there is nothing to disagree about, so the list needs no annotation.
+  const plain = [
+    { adapter: binance, symbol: "BTCUSDT" },
+    { adapter: coinbase, symbol: "BTC-USD" },
+  ] as const;
+  for (const market of plain) createOrderBook(market);
 });

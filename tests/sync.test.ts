@@ -96,6 +96,19 @@ test("coalesces updates without delaying state, listeners can unsubscribe or fai
   advance(16);
   expect(renders).toBe(1);
 });
+test("canceling twice leaves a listener alone that was added again", () => {
+  const { book, start } = setup();
+  let calls = 0;
+  const count = () => {
+    calls++;
+  };
+  const cancel = book.on("status", count);
+  cancel();
+  book.on("status", count);
+  cancel();
+  start();
+  expect(calls).toBeGreaterThan(0);
+});
 test("staleness, exponential retry, reset after recovery and explicit close", () => {
   const { book, start, send, open, disconnect, advance, tasks } = setup({ staleMs: 100 });
   const states: SyncStatus[] = [];
@@ -118,12 +131,34 @@ test("staleness, exponential retry, reset after recovery and explicit close", ()
   expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delay: 250 });
   book.close();
   book.close();
+  expect(states.filter(({ state }) => state === "closed")).toHaveLength(1);
   advance(5000);
   expect(tasks.size).toBe(0);
   expect(book.getSnapshot().status.state).toBe("closed");
   start();
+  disconnect();
+  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delay: 250 });
+  advance(250);
+  open();
   send(frame(1));
   expect(book.getSnapshot().status.state).toBe("live");
+});
+test("a frame that runs at once delivers every single change", () => {
+  const { scheduler } = clock();
+  const { book, start, send } = setup({ scheduler: { ...scheduler, frame: (run) => run() } });
+  const seen: unknown[] = [];
+  book.on("update", ({ seq }) => seen.push([seq, book.getView().bids[0]?.size]));
+  start();
+  send(frame(1));
+  send(frame(2));
+  send(frame(3));
+  expect(seen.slice(-3)).toEqual([
+    [1, "1"],
+    [2, "2"],
+    [3, "3"],
+  ]);
+  book.close();
+  expect(seen.at(-1)).toEqual([null, undefined]);
 });
 test("late socket callbacks and aborted REST completions cannot write into a new connection", async () => {
   const time = clock();

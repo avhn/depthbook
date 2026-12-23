@@ -23,13 +23,26 @@ import {
 import type { LadderFormat } from "./format.js";
 export { createLadderFormat, type LadderFormat, type LadderDecimals } from "./format.js";
 
-/** Hooks borrow a book or own the lifecycle of a book constructed from options.
- * @example const input: BookInput<'MOCK'> = feed.options;
+/** What the hooks accept: options, or a book.
+ *
+ * Options belong to the component. It connects after mounting, reconnects when the market or a
+ * setting changes and disconnects on unmount. You can write them inline, because equal values
+ * change nothing. Only a custom `adapter` or `scheduler` has to be created outside of the
+ * component, so that it is the same object every time. New `transport` functions are used from
+ * the next connection on. Two hooks with options are two connections.
+ *
+ * A book is only read. Whoever created it starts and closes it.
+ * @example
+ * function Market({ input }: { input: BookInput }) {
+ *   return <OrderBookLadder view={useOrderBook(input)} />;
+ * }
  */
-export type BookInput<S extends string = string, O extends object = Record<string, never>> =
+export type BookInput<S extends string = string, O extends object = object> =
   OrderBook | OrderBookOptions<S, O>;
-/** Select a stable value for Object.is comparisons between notifications.
- * @example const best: BookSelector<string|undefined> = view => view.bids[0]?.price;
+/** Picks what a component needs from the book. Results are compared with `Object.is`, so return
+ * a primitive or an object that keeps its identity, such as `snapshot.status`.
+ * @example
+ * const bestBid: BookSelector<string | undefined> = (view) => view.bids[0]?.price;
  */
 export type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T;
 
@@ -92,15 +105,19 @@ function useBook<S extends string, O extends object>(input: BookInput<S, O>) {
   return book;
 }
 
-/** Subscribe to a projected view or selection. Supplying a book leaves start/close to its owner.
- * @example const mid = useOrderBook(book, {levels:5}, view=>view.mid);
+/** Read an order book in a component. It renders at most once per display frame, or per
+ * `intervalMs`.
+ * @example
+ * const { bids, asks } = useOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 10 });
  */
 export function useOrderBook<S extends string, O extends object>(
   input: BookInput<S, O>,
   options?: ViewOptions,
 ): OrderBookView;
-/** Select one value and skip updates while it remains Object.is equal.
- * @example const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
+/** Read one value. The book renders the component again only when that value has changed.
+ * @example
+ * const mid = useOrderBook(book, {}, (view) => view.mid);
+ * const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
  */
 export function useOrderBook<S extends string, O extends object, T>(
   input: BookInput<S, O>,
@@ -130,32 +147,49 @@ export function useOrderBook<S extends string, O extends object, T>(
   return useSyncExternalStore(book.subscribe, read, read);
 }
 
-/** Price-keyed ladder datum, including a normalized depth bar length.
- * @example const percent = row.fraction * 100;
+/** One row of a ladder, ready to show.
+ * @example
+ * const bar = <span style={{ width: `${100 * row.fraction}%` }} />;
  */
 export interface LadderRow extends PriceLevel {
+  /** Side of the book. */
   readonly side: "bid" | "ask";
+  /** React key. It belongs to the price, not to the position in the list. */
   readonly key: string;
+  /** `total` as a share of `maxTotal`, from 0 to 1: the length of a depth bar. */
   readonly fraction: number;
+  /** Price after `formatPrice`. */
   readonly displayPrice: string;
+  /** Size after `formatSize`. */
   readonly displaySize: string;
+  /** Total after `formatSize`, or rounded to 8 significant digits without it. */
   readonly displayTotal: string;
 }
-/** Headless table row semantics, without a React key in the spread props.
- * @example <div key={row.key} {...getRowProps(row)} />
+/** Attributes for the element of a row. React wants the key separately.
+ * @example
+ * const element = <div key={row.key} {...getRowProps(row)} />;
  */
 export interface RowProps {
+  /** Table semantics. Give the parent the role `rowgroup` or `table`. */
   readonly role: "row";
+  /** Side of the row, for styles. */
   readonly "data-side": LadderRow["side"];
+  /** Raw price, for event handlers and tests. */
   readonly "data-price": string;
 }
-/** Headless result. Both sides run from best to worst.
- * @example const {bids,getRowProps} = useOrderBookLadder(book);
+/** What `useOrderBookLadder` returns. It stays the same object until the book or a formatter
+ * changes.
+ * @example
+ * const { bids, asks, view }: LadderModel = useOrderBookLadder(book);
  */
 export interface LadderModel {
+  /** Best bid first. */
   readonly bids: readonly LadderRow[];
+  /** Best ask first. Reverse a copy for a ladder with the asks on top. */
   readonly asks: readonly LadderRow[];
+  /** Attributes to spread on the element of a row. */
   readonly getRowProps: (row: LadderRow) => RowProps;
+  /** The view behind the rows, with the spread, the midpoint and the imbalance. */
   readonly view: OrderBookView;
 }
 
@@ -180,13 +214,19 @@ function rows(
   }));
 }
 
-/** Build accessible rows and prop getters without imposing layout or styling.
- * @example const {asks} = useOrderBookLadder(book,{grouping:'0.5'});
+/** Rows for a ladder with your own markup. It needs no DOM, so it works in React Native too.
+ * @example
+ * const { bids, getRowProps } = useOrderBookLadder(book, { grouping: "0.5" });
+ * return bids.map((row) => (
+ *   <div key={row.key} {...getRowProps(row)}>
+ *     {row.displayPrice} {row.displaySize}
+ *   </div>
+ * ));
  */
-export function useOrderBookLadder<
-  S extends string = string,
-  O extends object = Record<string, never>,
->(input: BookInput<S, O>, options: ViewOptions & LadderFormat = {}): LadderModel {
+export function useOrderBookLadder<S extends string, O extends object>(
+  input: BookInput<S, O>,
+  options: ViewOptions & LadderFormat = {},
+): LadderModel {
   const view = useOrderBook(input, options);
   const format = useShallow(options);
   return useMemo(
@@ -200,12 +240,16 @@ export function useOrderBookLadder<
   );
 }
 
-/** View and fixed dimensions in CSS pixels for the virtualized tables.
- * @example const props: LadderProps = {view,height:320,rowHeight:28};
+/** Props of `OrderBookLadder`.
+ * @example
+ * const props: LadderProps = { view, height: 320, rowHeight: 28 };
  */
 export interface LadderProps extends LadderFormat {
+  /** What to show, from `useOrderBook` or `getView`. */
   readonly view: OrderBookView;
+  /** Height of the rows of one side in CSS pixels, 320 by default. */
   readonly height?: number;
+  /** Height of one row in CSS pixels, 28 by default. */
   readonly rowHeight?: number;
 }
 
@@ -330,8 +374,10 @@ function Table({
   );
 }
 
-/** Virtualized best-first bid and ask tables with keyboard scrolling.
- * @example <OrderBookLadder view={view} height={240} />
+/** Bids and asks as two tables that scroll on their own. Only the visible rows are mounted. Tab
+ * reaches a side, and the arrow keys, Page Up, Page Down, Home and End scroll it.
+ * @example
+ * return <OrderBookLadder view={view} height={240} />;
  */
 export function OrderBookLadder({
   view,
@@ -348,11 +394,14 @@ export function OrderBookLadder({
   );
 }
 
-/** Responsive canvas data and height in CSS pixels.
- * @example const props: DepthChartProps = {view,height:200};
+/** Props of `DepthChart`.
+ * @example
+ * const props: DepthChartProps = { view, height: 200 };
  */
 export interface DepthChartProps {
+  /** What to draw, from `useOrderBook` or `getView`. More levels show more of the market. */
   readonly view: OrderBookView;
+  /** Height in CSS pixels, 180 by default. The width follows the container. */
   readonly height?: number;
 }
 
@@ -403,8 +452,10 @@ function draw(canvas: HTMLCanvasElement, view: OrderBookView, height: number) {
   }
 }
 
-/** Canvas cumulative depth with an equivalent text summary and resize tracking.
- * @example <DepthChart view={view} />
+/** Cumulative size against price, with the midpoint in the middle. Screen readers get a summary
+ * as text.
+ * @example
+ * return <DepthChart view={view} />;
  */
 export function DepthChart({ view, height = 180 }: DepthChartProps): ReactElement {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -440,14 +491,17 @@ export function DepthChart({ view, height = 180 }: DepthChartProps): ReactElemen
     </canvas>
   );
 }
-/** Status to announce politely.
- * @example const props: SyncStatusBadgeProps = {status:book.getSnapshot().status};
+/** Props of `SyncStatusBadge`.
+ * @example
+ * const props: SyncStatusBadgeProps = { status: book.getSnapshot().status };
  */
 export interface SyncStatusBadgeProps {
+  /** From `getSnapshot`, or from a hook that selects it. */
   readonly status: SyncStatus;
 }
-/** Render a status region without announcing individual price changes.
- * @example <SyncStatusBadge status={status} />
+/** The state of the book as a word. Screen readers announce it when it changes.
+ * @example
+ * return <SyncStatusBadge status={status} />;
  */
 export function SyncStatusBadge({ status }: SyncStatusBadgeProps): ReactElement {
   return (

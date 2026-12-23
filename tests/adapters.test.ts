@@ -7,7 +7,7 @@ import { createReplay } from "depthbook/testing";
 import { clock } from "./helper.js";
 import { kraken } from "depthbook/kraken";
 
-test("Kraken refuses to reconstruct raw decimal text without reviver source", () => {
+test("Kraken stops in a runtime that hides the source text of numbers", () => {
   const replay = createReplay();
   const book = createOrderBook({
     adapter: kraken,
@@ -26,6 +26,7 @@ test("Kraken refuses to reconstruct raw decimal text without reviver source", ()
             return reviver.call(this, key, value);
           },
       );
+    book.on("error", () => {});
     book.start();
     replay.open();
     replay.send(
@@ -35,8 +36,12 @@ test("Kraken refuses to reconstruct raw decimal text without reviver source", ()
     JSON.parse = parse;
   }
   expect(book.getSnapshot().status).toMatchObject({
-    state: "resyncing",
-    error: { code: "invalid", message: "Kraken requires JSON.parse reviver source support" },
+    state: "error",
+    error: {
+      code: "rejected",
+      message:
+        "Kraken BTC/USD: Checksums need a runtime whose JSON.parse passes source text to its reviver",
+    },
   });
   expect(book.getView().bids).toHaveLength(0);
   book.close();
@@ -199,6 +204,10 @@ test("Coinbase advances sequence for control messages, merges batched events and
   expect(book.getView().spread).toBe(0);
   send(5, "l2_data", [event("update", "bid")]);
   expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
+});
+test("a server that Binance is about to shut down does not end the connection early", () => {
+  const notice = '{"e":"serverShutdown","E":1770123456789,"T":1770124000000}';
+  expect(binance.connect("BTCUSDT").parse(notice)).toEqual([]);
 });
 test("malformed or misrouted market data fails closed", () => {
   const b = binance.connect("ETHUSDT", { speed: 1000 });

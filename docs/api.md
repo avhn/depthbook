@@ -1,184 +1,251 @@
 # API reference
 
-All entry points are ESM. Import from `depthbook` or a documented subpath, not `dist`. The [examples](../examples) are type checked, and both README quickstarts are compared to their sources during tests.
+Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.
+
+- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
+- `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
+- `depthbook/okx`: [`okx`](#okx), [`okxChecksum`](#okxchecksum), [`OkxSymbol`](#okxsymbol)
+- `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
+- `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
+- `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
+- `depthbook/react`: [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderModel`](#laddermodel), [`OrderBookLadder`](#orderbookladder), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
+- `depthbook/testing`: [`createReplay`](#createreplay), [`Replay`](#replay), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed)
 
 ## `depthbook`
 
-### `createOrderBook(options): OrderBook`
-
-Construction is synchronous, idle and safe during server rendering. `OrderBookOptions<S, O>` infers `S` and `O` from `adapter`; `symbol` and `adapterOptions` must match that adapter. For a reusable object use `satisfies OrderBookOptions<BinanceSymbol, BinanceOptions>` with the types exported by `depthbook/binance`.
-
-| Option           | Type             | Behavior                                                                           |
-| ---------------- | ---------------- | ---------------------------------------------------------------------------------- |
-| `adapter`        | `Adapter<S, O>`  | Required. The protocol and sequence policy.                                        |
-| `symbol`         | `S`              | Required. One product per connection.                                              |
-| `adapterOptions` | `O`              | Optional protocol settings passed to `connect`.                                    |
-| `depthLimit`     | positive integer | Limit raw rows per side available to views. Default: all known. Not a storage cap. |
-| `intervalMs`     | positive integer | Replace frame scheduling with a fixed notification delay.                          |
-| `staleMs`        | positive integer | Connection, initial sync and inactivity deadline. Default 30000 ms.                |
-| `transport`      | `Transport`      | Optionally replace `socket`, `fetch` or both.                                      |
-| `scheduler`      | `Scheduler`      | Cancellable `after(ms, fn)`, `frame(fn)`, and `random()` for jitter.               |
-
-Bad numeric options throw `RangeError` synchronously. Start/close are idempotent and a closed book may restart. The owner controls its lifetime; removing the last listener does not stop a connection.
-
-| Method              | Result                                                                                                      |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `start()`           | Connect, subscribe and synchronize.                                                                         |
-| `close()`           | Invalidate the connection, clear depth and cancel work. A final coalesced update can still report `closed`. |
-| `getSnapshot()`     | `BookSnapshot`, reference-stable until a change.                                                            |
-| `getView(options?)` | Memoized `OrderBookView` with no rows outside `live`.                                                       |
-| `subscribe(fn)`     | Subscribe to coalesced changes. Returns an idempotent `Cancel` function.                                    |
-| `on(name, fn)`      | Subscribe to a typed `BookEvents` payload. Returns `Cancel`.                                                |
-| `off(name, fn)`     | Immediately remove the same function and return an idempotent remover.                                      |
-
-### `BookSnapshot`, `SyncStatus`, `BookEvents`
-
-`version` advances on status transitions and accepted frames. `updates` counts accepted frames for the lifetime of the book, including snapshots and sequenced Coinbase control messages. `seq` and `ts` (Unix milliseconds) are nullable. REST snapshot time is receipt time. `checksum` is `verified` for a checked frame and `unavailable` otherwise. Only consume prices in `live`.
-
-| Event    | Payload                              | Delivery                                                                                     |
-| -------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `update` | Latest `BookSnapshot`                | At most once per animation frame or configured interval. Intermediate states may be skipped. |
-| `status` | `SyncStatus`                         | Immediate. A nested transition supersedes the earlier payload.                               |
-| `error`  | `BookError`                          | Error code, message, optional cause.                                                         |
-| `resync` | `SyncStatus` narrowed to `resyncing` | Failed attempt, `error` and jittered `delay` in milliseconds.                                |
-
-States: `idle`, `connecting`, `buffering`, `snapshot`, `replaying`, `live`, `stale`, `error`, `resyncing`, `closed`. `stale` and `error` include an `error`. `resyncing` adds a one-based `attempt` and `delay`. See [transitions](architecture.md).
-
-`BookError` extends `Error`. `ErrorCode` is `gap`, `checksum`, `transport`, `stale`, `invalid` or `listener`. A synchronous listener exception produces a `listener` error without invalidating the feed. Exceptions thrown by error observers are contained. Handle any rejected promises within asynchronous listeners yourself.
-
-### `getView({ levels, grouping })`
-
-`ViewOptions.levels` defaults to 20 per side. `grouping` is an optional positive plain decimal string, for example `"0.25"`. Invalid levels throw `RangeError`; invalid ticks throw `BookError` with code `invalid`. No symbol-specific tick sizes are assumed.
-
-`OrderBookView.bids` and `.asks` are readonly `PriceLevel[]`. Best price comes first. `price` and `size` are strings; `total` is cumulative base size including this row. `maxTotal` is the larger displayed side total or zero. `spread = bestAsk - bestBid` and `mid = (bestAsk + bestBid) / 2` use ungrouped quotes and are `null` if either side is absent. `imbalance = (bidTotal - askTotal) / (bidTotal + askTotal)` uses displayed totals, or zero if both sides are empty. Treat all returned data as immutable. See [precision](architecture.md#precision-and-depth).
-
-### `defineAdapter(adapter)`
-
-Use a typed `connect(symbol, options?)` to infer the `Adapter` generics or specify `defineAdapter<S, O>`. Keep per-connection state inside `connect`. It returns a `Feed` with a WebSocket `url`, optional `subscribe` array of text commands, optional `ping`, a synchronous `parse(text)` and optionally `snapshot: { url, parse(json) }` for a REST bridge. `parse(text)` returns zero or more normalized `Frame` objects. Reject malformed data before mutation. `Level` is `[price, size]` with two decimal strings.
-
-Each frame has `kind: "snapshot" | "delta"`, nonnegative safe integer `seq`, `ts`, `bids`, `asks` and optionally `prevSeq`, `firstSeq` and `checksum`. `sequence(previous, delta, first)` returns `"apply"`, `"drop"` or `"gap"`. `first` stays true until a delta is applied. `feedDepth` is a protocol cap, not a presentation setting. If a checksum is present, `checksum(bids, asks)` must return the same number given up to 25 best raw levels on each side. See `src/binance.ts`, `src/okx.ts` and `tests/types.test.ts` for complete definitions.
-
-`Transport.socket(url)` returns a `Socket` with assignable `onopen`, `onmessage({ data })`, `onclose`, `onerror` handlers and `send(text)` and `close()` methods. Open asynchronously after handlers are installed. `Transport.fetch(url, signal)` resolves to decoded JSON and should honor cancellation. The scheduler must defer callbacks, return cancel functions and supply a random value in `[0, 1)`.
-
-## Exchange subpaths
-
-- `depthbook/binance`: `binance`, `BinanceSymbol`, `BinanceOptions`. Uppercase concatenated pair with a common quote asset. `limit`: 5, 10, 20, 50, 100, 500, 1000 (default) or 5000. `speed`: 100 (default) or 1000 ms. A larger snapshot may have a higher request weight.
-- `depthbook/okx`: `okx`, `OkxSymbol`, `okxChecksum(bids, asks)`. Hyphenated identifiers such as `BTC-USDT`. The helper computes a legacy signed CRC32, not a current exchange guarantee.
-- `depthbook/coinbase`: `coinbase`, `CoinbaseSymbol`. Hyphenated IDs such as `ETH-USD`. Subscribes to `level2` and `heartbeats` without a JWT. The server replies on `l2_data`.
-- `depthbook/kraken`: `kraken`, `KrakenSymbol`, `KrakenOptions`, `krakenChecksum`. Use `BTC/USD` and retain raw JSON text. Live spot v2 checksums require [reviver source support](usage-policy.md#kraken-runtime-requirement).
-- `depthbook/bybit`: `bybit`, `BybitSymbol`, `BybitOptions`. Use `BTCUSDT`. Spot v5 snapshots replace both sides, including after a service restart.
-
-Template literal types catch common format mistakes, not listing status, all invalid characters or regional availability. The exchange is authoritative.
-
-## `depthbook/react`
-
-`BookInput<S, O>` is an `OrderBook` or `OrderBookOptions<S, O>`. An existing book is borrowed. Passing options creates and starts a book after mount and closes it on cleanup. Inline primitive settings and shallow-equal option literals are supported. Keep the adapter, scheduler and nested option identities stable. Inline socket and fetch callbacks are read at the next connection or request, rather than reconnecting for each render. Use one shared book if multiple components need the same feed.
-
-| Export                                     | Contract                                                                                                                                                                                   |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useOrderBook(input, options?, selector?)` | Returns a view, or the result of `BookSelector<T>(view, snapshot)`. `Object.is` compares results. Use stable selectors for derived objects.                                                |
-| `useOrderBookLadder(input, options?)`      | Returns a `LadderModel`: `view`, `bids`, `asks` and `getRowProps(row): RowProps`. `LadderRow` extends `PriceLevel` with `key`, `side` and `fraction`. Pass `key` separately.               |
-| `OrderBookLadder`                          | `LadderProps`: `view`, optional `height` (320) and `rowHeight` (28) in CSS pixels. Two independently scrollable labeled tables. Tab into a side and use arrows, Page Up/Down, Home or End. |
-| `DepthChart`                               | `DepthChartProps`: `view`, optional `height` (180). Cumulative base size against price. Responsive canvas with a text alternative.                                                         |
-| `SyncStatusBadge`                          | `SyncStatusBadgeProps`: `status`. Polite status region.                                                                                                                                    |
-
-`depthbook/react/styles.css` is optional. Override `--db-bid`, `--db-ask`, `--db-bar-opacity`, `--db-focus`, `--db-font-size`, `--db-muted` and `--db-line` on an ancestor. The flash animation only runs with no reduced-motion preference. During SSR use options or the same initially idle state on the server and client. Start borrowed books after hydration.
-
-## `depthbook/testing`
-
-`createMockFeed(random?)` returns a `MockFeed`. Call `createOrderBook(feed.options)`, then `start()`. Change positive integer updates per second with `setRate`, random walk ticks with `setVolatility`, and skip a sequence with `injectGap()`. This is not a model of trading activity.
-
-`createReplay(rest?)` returns a `Replay` with `transport`, `open()`, `send(textOrObject)` and `disconnect()`. Pass its transport when constructing the book, call `start()` then `open()`, and send wire objects in order. For REST adapters await a microtask to complete the snapshot. Use one replay per book. See [fixture tests](../tests/adapters.test.ts).
-
-## Core export reference
-
-The examples below are excerpts of [one checked TypeScript module](../examples/reference.tsx). Its names are shared between examples. For types, parameters describe the type arguments or required fields and returns describes the represented value. See [recipes](recipes.md) for complete examples.
-
 ### `createOrderBook`
 
-**Signature:** `createOrderBook<S, O>(options: OrderBookOptions<S, O>): OrderBook`
+Create the order book of one market. It stays idle until you call `start`, so it is safe to create while a server renders. Throws a `RangeError` if a number in the options is not a positive integer.
 
-**Parameters:** Adapter, symbol and optional synchronization settings from the table above.
+```ts
+function createOrderBook<S extends string, O extends object = Record<string, never>>(
+  options: OrderBookOptions<S, O>,
+): OrderBook;
+```
 
-**Returns:** An idle store. Call start after registering listeners.
+Example:
 
-**Example:** `const raw = createOrderBook(options);`
+```ts
+const book = createOrderBook({ adapter: okx, symbol: "BTC-USDT" });
+book.on("error", (error) => console.warn(error.code, error.message));
+book.subscribe(() => console.log(book.getView({ levels: 1 })));
+book.start();
+```
+
+### `defineAdapter`
+
+Describe a feed of your own. Annotate the parameters of `connect`, and the allowed symbols and options follow from them.
+
+```ts
+function defineAdapter<S extends string, O extends object = Record<string, never>>(
+  adapter: Adapter<S, O>,
+): Adapter<S, O>;
+```
+
+Example:
+
+```ts
+const custom = defineAdapter({
+  name: "Custom",
+  connect: (symbol: "BTC-USD" | "ETH-USD") => ({
+    url: `wss://feed.example.com/${symbol}`,
+    parse: (text) => [JSON.parse(text) as Frame],
+  }),
+  sequence: (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap"),
+});
+```
 
 ### `OrderBookOptions`
 
-**Signature:**
+What to connect to, and how. The adapter decides which symbols and options are allowed.
+
+Without type arguments it describes a market on any exchange, for props and lists. A wrong symbol is then found when the book connects, not when the code compiles.
 
 ```ts
-interface OrderBookOptions<S extends string = string, O extends object = Record<string, never>> {
+interface OrderBookOptions<S extends string = string, O extends object = object> {
+  /** Exchange, imported from its own subpath. */
   readonly adapter: Adapter<S, O>;
+  /** Market in the exchange's own spelling: `BTCUSDT`, `BTC-USDT` or `BTC/USD`. */
   readonly symbol: NoInfer<S>;
+  /** Settings of this exchange, such as snapshot depth. */
   readonly adapterOptions?: NoInfer<O>;
+  /** Raw levels per side that a view may use, counted before grouping. All by default. */
   readonly depthLimit?: number;
+  /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
+   * exchange still answers but no level has changed for at least this long, the book stays live
+   * and checks itself against a second connection. */
   readonly staleMs?: number;
+  /** Fixed delay between notifications in milliseconds. One per display frame by default. */
   readonly intervalMs?: number;
+  /** Replacement for the network, for tests and proxies. */
   readonly transport?: Transport;
+  /** Replacement for timers and randomness, for tests. */
   readonly scheduler?: Scheduler;
 }
 ```
 
-**Parameters:** S is the symbol constraint. O describes optional adapter settings. These infer from the adapter, not the symbol literal.
+Example:
 
-**Returns:** A readonly constructor configuration, not a connected book.
-
-**Example:** `const options: OrderBookOptions<BinanceSymbol, BinanceOptions> = { adapter: binance, symbol: pair, adapterOptions: limits, };`
+```ts
+const markets: OrderBookOptions[] = [
+  { adapter: binance, symbol: "BTCUSDT", adapterOptions: { limit: 100 } },
+  { adapter: okx, symbol: "BTC-USDT" },
+];
+```
 
 ### `OrderBook`
 
-**Signature:**
+One market's order book. You own the connection: `start` opens it and `close` ends it, whether or not anything listens. The methods do not use `this`, so you can pass them around.
 
 ```ts
 interface OrderBook {
+  /** Connect, and stay in sync until `close`. Does nothing while the book is running. */
   readonly start: () => void;
+  /** Disconnect and clear the book. `start` opens it again. */
   readonly close: () => void;
+  /** Read prices. The same object until the book changes. Throws if `levels` is not a positive
+   * integer or `grouping` is not positive decimal text. */
   readonly getView: (options?: ViewOptions) => OrderBookView;
+  /** Read status, sequence and time. The same object until something changes. */
   readonly getSnapshot: () => BookSnapshot;
+  /** Be told about changes, at most once per display frame or `intervalMs`. */
   readonly subscribe: (listener: () => void) => Cancel;
+  /** Listen to one event. */
   readonly on: <K extends keyof BookEvents>(
     event: K,
     listener: (value: BookEvents[K]) => void,
   ) => Cancel;
+  /** Remove a listener added with `on`. */
   readonly off: <K extends keyof BookEvents>(
     event: K,
     listener: (value: BookEvents[K]) => void,
-  ) => Cancel;
+  ) => void;
 }
 ```
 
-**Parameters:** No type parameters. See the method table above for lifecycle, read and subscription arguments.
+Example:
 
-**Returns:** The public reader and lifecycle controller; no direct write method.
+```ts
+const stop = book.subscribe(() => console.log(book.getView({ levels: 1 })));
+book.start();
+// Later:
+stop();
+book.close();
+```
 
-**Example:** `const book: OrderBook = raw;`
+### `ViewOptions`
+
+What `getView` should return: how many rows, and how coarse.
+
+```ts
+interface ViewOptions {
+  /** Rows per side, counted after grouping. A positive integer, 20 by default. */
+  readonly levels?: number;
+  /** Price step as decimal text, such as `"0.5"`. Bids round down and asks round up, so a
+   * grouped price is never better than the real one. Ungrouped by default. */
+  readonly grouping?: string;
+}
+```
+
+Example:
+
+```ts
+const view = book.getView({ levels: 20, grouping: "0.05" });
+```
+
+### `OrderBookView`
+
+Both sides of the book, best price first. Empty unless the book is live.
+
+```ts
+interface OrderBookView {
+  /** Buy orders, highest price first. */
+  readonly bids: readonly PriceLevel[];
+  /** Sell orders, lowest price first. */
+  readonly asks: readonly PriceLevel[];
+  /** The larger final `total` of the two sides. Divide by it to size depth bars. */
+  readonly maxTotal: number;
+  /** Midpoint of the best quotes before grouping, or null when a side is empty. */
+  readonly mid: number | null;
+  /** Best ask minus best bid before grouping, or null when a side is empty. This is a
+   * floating point difference: round it before you print it. */
+  readonly spread: number | null;
+  /** Bids minus asks as a share of both, over the rows in this view: 1 is only bids, -1 only
+   * asks. */
+  readonly imbalance: number;
+}
+```
+
+Example:
+
+```ts
+const { bids, asks, spread } = book.getView();
+console.log(bids[0]?.price, asks[0]?.price, spread?.toFixed(2));
+```
+
+### `PriceLevel`
+
+One row of a view.
+
+```ts
+interface PriceLevel {
+  /** Price text from the exchange, or the bucket boundary when the view is grouped. */
+  readonly price: string;
+  /** Size at this price in the base asset. Grouped sizes are summed exactly. */
+  readonly size: string;
+  /** Sizes added up from the best price to this row. A number, for display only. */
+  readonly total: number;
+}
+```
+
+Example:
+
+```ts
+const width = `${(100 * row.total) / view.maxTotal}%`;
+```
 
 ### `BookSnapshot`
 
-**Signature:**
+Everything about the book except its prices. The same object until something changes.
 
 ```ts
 interface BookSnapshot {
+  /** Goes up by one on every change, including status changes. */
   readonly version: number;
+  /** Current phase. Check for `live` before you read prices. */
   readonly status: SyncStatus;
+  /** Sequence of the last accepted message. Null until there is one, and again when the book
+   * loses its connection or is closed. It can fall while the book stays live, for example on
+   * Coinbase and Kraken, which count per connection. */
   readonly seq: number | null;
+  /** Exchange time of the last accepted message in Unix milliseconds. Null when `seq` is.
+   * Binance sends no time with a snapshot, so right after one this is when it arrived. */
   readonly ts: number | null;
+  /** Snapshots and updates accepted since the book was created, across reconnects. */
   readonly updates: number;
+  /** `verified` when the last message carried a checksum and the book matched it. */
   readonly checksum: "verified" | "unavailable";
 }
 ```
 
-**Parameters:** No input. Read with getSnapshot().
+Example:
 
-**Returns:** Version, status, nullable sequence and timestamp, accepted update count and checksum health. Repeated reads retain identity until a change.
-
-**Example:** `const snapshot: BookSnapshot = book.getSnapshot();`
+```ts
+const { status, updates } = book.getSnapshot();
+console.log(status.state, `${updates} updates so far`);
+```
 
 ### `SyncStatus`
 
-**Signature:**
+Where the book is in its life. Only a `live` book has prices.
+
+- `idle`: created, not started.
+- `connecting`: the socket is opening.
+- `buffering`, `snapshot`, `replaying`: the socket is open, the snapshot is on its way, and the updates that arrived meanwhile are being applied to it.
+- `live`: in sync.
+- `stale`, `error`: the connection failed. After a `rejected` error the book stays in `error`.
+- `resyncing`: waiting before the next connection.
+- `closed`: ended by `close`.
 
 ```ts
 type SyncStatus =
@@ -193,768 +260,956 @@ type SyncStatus =
   | { readonly state: "error"; readonly error: BookError }
   | {
       readonly state: "resyncing";
+      /** What ended the previous connection. */
       readonly error: BookError;
+      /** Attempts since the book was last live, starting at 1. */
       readonly attempt: number;
+      /** Milliseconds until the next connection. */
       readonly delay: number;
     };
 ```
 
-**Parameters:** Discriminate by state before reading error, attempt or delay.
+Example:
 
-**Returns:** One of the ten lifecycle variants in the transition guide.
-
-**Example:** `const status: SyncStatus = snapshot.status;`
+```ts
+if (status.state === "resyncing") console.log(`Retrying in ${status.delay} ms`);
+```
 
 ### `BookEvents`
 
-**Signature:**
+Events and what their listeners receive. `update` arrives at most once per display frame or `intervalMs`, the others at once.
 
 ```ts
 interface BookEvents {
+  /** Every change of phase. */
   readonly status: SyncStatus;
+  /** Everything that interrupts the book, including what will be retried, and every other
+   * listener that throws. */
   readonly error: BookError;
+  /** The latest snapshot after one or more changes, at most once per display frame or
+   * `intervalMs`. */
   readonly update: BookSnapshot;
+  /** A retry was scheduled. */
   readonly resync: Extract<SyncStatus, { state: "resyncing" }>;
 }
 ```
 
-**Parameters:** Index by update, status, error or resync.
+Example:
 
-**Returns:** The matching payload type for on and off handlers.
-
-**Example:** `const topic = "resync" as const satisfies keyof BookEvents;`
-
-### `Cancel`
-
-**Signature:** `type Cancel = () => void`
-
-**Parameters:** No arguments. Call the handle returned by a subscription or timer.
-
-**Returns:** Nothing. Repeated cancellation is safe.
-
-**Example:** `const stop: Cancel = book.on(topic, (event) => console.log(event.delay));`
+```ts
+book.on("resync", ({ attempt, delay }) => console.log(`Attempt ${attempt} in ${delay} ms`));
+```
 
 ### `BookError`
 
-**Signature:** `new BookError(code: ErrorCode, message: string, options?: ErrorOptions)`
+The error given to `error` listeners and carried by a failed status. The message starts with the exchange and the market. Adapters throw it too, with the code `rejected` when a retry cannot help.
 
-**Parameters:** Machine code, human-readable message and optional cause.
+```ts
+class BookError extends Error {
+  /** Machine-readable reason. Branch on this, not on the message. */
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string, options?: ErrorOptions);
+}
+```
 
-**Returns:** An Error instance with readonly code. Do not match message text.
+Example:
 
-**Example:** `const fault = new BookError(code, "Missing update");`
+```ts
+book.on("error", (error) => {
+  if (error.code === "rejected") alert(error.message);
+});
+```
 
 ### `ErrorCode`
 
-**Signature:** `type ErrorCode = "gap" | "checksum" | "transport" | "stale" | "invalid" | "listener"`
+Why a connection or an update failed.
 
-**Parameters:** Choose the failure category rather than a message.
-
-**Returns:** A string literal suitable for logging or UI branching.
-
-**Example:** `const code: ErrorCode = "gap";`
-
-### `ViewOptions`
-
-**Signature:**
+- `gap`: an update is missing, repeated or out of order.
+- `checksum`: the book does not match the checksum the exchange sent.
+- `transport`: the socket, the snapshot request or the exchange itself failed.
+- `stale`: nothing usable arrived within `staleMs`.
+- `invalid`: a message or a price cannot be read safely.
+- `rejected`: the exchange refuses this symbol, the adapter refuses these options, or this runtime lacks something the book needs. The book stops until you call `start()` again. Every other failed connection is retried.
+- `listener`: one of your listeners threw. The book keeps running.
 
 ```ts
-interface ViewOptions {
-  readonly levels?: number;
-  readonly grouping?: string;
-}
+type ErrorCode = "gap" | "checksum" | "transport" | "stale" | "invalid" | "rejected" | "listener";
 ```
 
-**Parameters:** Positive row count per side and optional decimal tick string.
-
-**Returns:** A reusable projection request. This does not change feed depth.
-
-**Example:** `const projection: ViewOptions = { levels: 10, grouping: "0.05" };`
-
-### `OrderBookView`
-
-**Signature:**
+Example:
 
 ```ts
-interface OrderBookView {
-  readonly bids: readonly PriceLevel[];
-  readonly asks: readonly PriceLevel[];
-  readonly maxTotal: number;
-  readonly mid: number | null;
-  readonly spread: number | null;
-  readonly imbalance: number;
-}
+const expected: ErrorCode[] = ["gap", "stale", "transport"];
 ```
 
-**Parameters:** No parameters. Produced by getView or the React hook.
+### `Cancel`
 
-**Returns:** Best-first sides, maxTotal, imbalance and nullable spread and mid. Empty sides until live.
-
-**Example:** `const view: OrderBookView = book.getView(projection);`
-
-### `PriceLevel`
-
-**Signature:**
+Stops a timer or removes a listener. Calling it again does nothing.
 
 ```ts
-interface PriceLevel {
-  readonly price: string;
-  readonly size: string;
-  readonly total: number;
-}
+type Cancel = () => void;
 ```
 
-**Parameters:** One grouped or ungrouped row on a single side.
-
-**Returns:** Readonly price, absolute size and cumulative size from best through that row.
-
-**Example:** `const best: PriceLevel | undefined = view.bids[0];`
-
-### `Level`
-
-**Signature:** `type Level = readonly [price: string, size: string]`
-
-**Parameters:** Decimal text in feed order, price first.
-
-**Returns:** A raw pair. Zero quantity removes the level.
-
-**Example:** `const bid: Level = ["10.00", "1.25"];`
-
-### `Frame`
-
-**Signature:**
+Example:
 
 ```ts
-interface Frame {
-  readonly kind: "snapshot" | "delta";
-  readonly seq: number;
-  readonly prevSeq?: number;
-  readonly firstSeq?: number;
-  readonly ts: number;
-  readonly bids: readonly Level[];
-  readonly asks: readonly Level[];
-  readonly checksum?: number;
-}
+const stop: Cancel = book.on("status", ({ state }) => console.log(state));
+stop();
 ```
-
-**Parameters:** Kind, sequence, timestamp, bid and ask arrays; optional firstSeq, prevSeq and checksum.
-
-**Returns:** One normalized snapshot or batch of absolute replacements.
-
-**Example:** `const frame: Frame = { kind: "snapshot", seq: 1, ts: 0, bids: [bid], asks: [] };`
-
-### `defineAdapter`
-
-**Signature:** `defineAdapter<S, O>(adapter: Adapter<S, O>): Adapter<S, O>`
-
-**Parameters:** Name, connect, sequence and optional checksum and feedDepth. Annotate connect parameters to infer generics.
-
-**Returns:** The same protocol with inferred types. No socket is opened.
-
-**Example:** `const named = defineAdapter({ ...okx, name: "Public books" });`
 
 ### `Adapter`
 
-**Signature:**
+A public feed: how to connect, how to read it and how to notice that something is missing. Create one with `defineAdapter`.
 
 ```ts
-interface Adapter<S extends string = string, O extends object = Record<string, never>> {
+interface Adapter<S extends string = string, O extends object = object> {
+  /** Exchange name, used in error messages. */
   readonly name: string;
-  readonly connect: (symbol: S, options?: O) => Feed;
+  /** Start the protocol for one symbol. Keep connection state in here, not on the adapter. */
+  connect(symbol: S, options?: O): Feed;
+  /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
+  /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
+   * compared with the `checksum` of a frame. */
   readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
+  /** Levels per side the exchange maintains. Deeper ones are dropped after each update. */
   readonly feedDepth?: number;
 }
 ```
 
-**Parameters:** Symbol and options types. The default options type disallows named settings.
+Example:
 
-**Returns:** A reusable protocol shared by independent books. Store mutable session state in connect.
-
-**Example:** `const protocol: Adapter<OkxSymbol> = okx;`
+```ts
+const exchanges: Adapter[] = [binance, okx, coinbase, kraken, bybit];
+```
 
 ### `Feed`
 
-**Signature:**
+The protocol of one connection. `connect` returns a new one every time, so it can hold state.
 
 ```ts
 interface Feed {
+  /** WebSocket address. */
   readonly url: string;
+  /** Text messages to send once the socket is open. */
   readonly subscribe?: readonly string[];
+  /** Text to send every 15 seconds while the book is live, or every half `staleMs` if that is
+   * shorter. The wait begins with the first message after the last ping, so a ping that is
+   * followed by silence is not repeated. It is also sent once after a REST snapshot that no update has joined
+   * yet, so that a quiet market does not have to wait for a change. */
   readonly ping?: string;
+  /** Turn one message into frames. Return an empty array for heartbeats, pongs and
+   * acknowledgements: they show that the exchange still answers. Throw a `BookError` with
+   * the code `rejected` when it refuses the symbol for good. */
   readonly parse: (text: string) => readonly Frame[];
+  /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
+   * when an update joins the snapshot, or when a message without frames shows that none was
+   * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
   readonly snapshot?: { readonly url: string; readonly parse: (json: unknown) => Frame };
 }
 ```
 
-**Parameters:** One connection URL, parser, optional subscription commands, ping and REST descriptor.
+Example:
 
-**Returns:** A connection description. parse(text) produces a readonly frame array; snapshot.parse(json) produces one snapshot.
+```ts
+const feed: Feed = binance.connect("BTCUSDT", { limit: 100 });
+console.log(feed.url);
+```
 
-**Example:** `const feed: Feed = protocol.connect(instrument);`
+### `Frame`
+
+One exchange message in the engine's terms. Sizes are absolute, not differences.
+
+```ts
+interface Frame {
+  /** A `snapshot` starts a book, a `delta` changes it. */
+  readonly kind: "snapshot" | "delta";
+  /** Sequence after this frame, a nonnegative safe integer. */
+  readonly seq: number;
+  /** Sequence this frame follows, for exchanges that link updates. */
+  readonly prevSeq?: number;
+  /** First sequence of a range, for exchanges that batch updates. */
+  readonly firstSeq?: number;
+  /** Exchange time in Unix milliseconds, or `Date.now()` if the exchange sends none. */
+  readonly ts: number;
+  /** Changed bids, in wire order. */
+  readonly bids: readonly Level[];
+  /** Changed asks, in wire order. */
+  readonly asks: readonly Level[];
+  /** Checksum of the book after this frame. Leave it out when the exchange sends none. */
+  readonly checksum?: number;
+}
+```
+
+Example:
+
+```ts
+const frame: Frame = {
+  kind: "delta",
+  seq: 1042,
+  ts: Date.now(),
+  bids: [["1.10", "0"]],
+  asks: [],
+};
+```
+
+### `Level`
+
+One price level as the exchange wrote it: price and absolute size in decimal text. A size of zero removes the level.
+
+```ts
+type Level = readonly [price: string, size: string];
+```
+
+Example:
+
+```ts
+const bid: Level = ["1.10", "2"];
+```
 
 ### `Sequence`
 
-**Signature:** `type Sequence = (previous: number, delta: Frame, first: boolean) => "apply" | "drop" | "gap"`
+Decide about the next delta: apply it, drop it because the book already contains it, or report a gap to start over. `first` is true until one delta has been applied.
 
-**Parameters:** Last accepted sequence, proposed delta and whether this is the first applicable delta.
+```ts
+type Sequence = (previous: number, delta: Frame, first: boolean) => "apply" | "drop" | "gap";
+```
 
-**Returns:** Apply the delta, ignore it or trigger a new synchronization attempt.
+Example:
 
-**Example:** `const sequence: Sequence = (prev, d) => (d.seq === prev + 1 ? "apply" : "gap");`
+```ts
+const sequence: Sequence = (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap");
+```
 
 ### `Transport`
 
-**Signature:**
+Replaces the network, one half or both. By default the native WebSocket and fetch are used.
 
 ```ts
 interface Transport {
+  /** Open a socket for a feed URL. Return it before calling any of its handlers. A book that
+   * checks itself opens a second one while the first is still in use. */
   readonly socket?: (url: string) => Socket;
+  /** Load a REST snapshot and return its decoded JSON. If the exchange answers with an error,
+   * return that as well: the Binance adapter knows which ones are final. */
   readonly fetch?: (url: string, signal: AbortSignal) => Promise<unknown>;
 }
 ```
 
-**Parameters:** Optional socket factory and decoded JSON loader accepting a URL and AbortSignal.
+Example:
 
-**Returns:** An injection object. Omitted operations use the runtime defaults.
-
-**Example:** `const transport: Transport = tape.transport;`
+```ts
+const transport: Transport = {
+  fetch: async (url, signal) => {
+    const response = await fetch(`/proxy?url=${encodeURIComponent(url)}`, { signal });
+    return response.json();
+  },
+};
+```
 
 ### `Socket`
 
-**Signature:**
+The part of a WebSocket that the engine uses. The engine assigns the handlers.
 
 ```ts
 interface Socket {
+  /** Call it when the connection opens. Subscriptions are sent from here. */
   onopen: (() => void) | null;
-  onclose: (() => void) | null;
+  /** Call it when the connection ends. A code and reason end up in the error message. */
+  onclose: ((event?: { readonly code?: number; readonly reason?: string }) => void) | null;
+  /** Call it when the connection fails. */
   onerror: (() => void) | null;
+  /** Call it for every message. Only text is accepted. */
   onmessage: ((event: { readonly data: unknown }) => void) | null;
+  /** Send one text message. */
   send(text: string): void;
+  /** End the connection. */
   close(): void;
 }
 ```
 
-**Parameters:** Install open, close, error and message callbacks on the returned socket. send takes a string, close takes no arguments.
+Example:
 
-**Returns:** A text channel for one attempt. send and close return void.
-
-**Example:** `const socket: Socket = transport.socket!("mock:");`
+```ts
+socket.onmessage?.({ data: "pong" });
+```
 
 ### `Scheduler`
 
-**Signature:**
+Clock and randomness, replaceable in tests.
 
 ```ts
 interface Scheduler {
+  /** Run once after a delay in milliseconds, never inside the call. The returned function has to
+   * stop the timer. */
   readonly after: (milliseconds: number, run: () => void) => Cancel;
-  readonly frame: (run: () => void) => Cancel;
+  /** Run once before the next paint, or after about 16 ms without a display. Run it at once to
+   * get an `update` after every single change. A book with `intervalMs` does not use it. */
+  readonly frame: (run: () => void) => void;
+  /** A number from 0 up to but not including 1. It spreads out retries. */
   readonly random: () => number;
 }
 ```
 
-**Parameters:** after takes milliseconds and a callback, frame takes a callback, random takes no arguments.
+Example:
 
-**Returns:** Both scheduling methods return Cancel. random returns a value in [0, 1) for jitter.
+```ts
+const cancel = scheduler.after(250, () => console.log("later"));
+```
 
-**Example:** `const timer: ReturnType<Scheduler["after"]> = scheduler.after(1000, stop);`
-
-## Exports from `depthbook/binance`
+## `depthbook/binance`
 
 ### `binance`
 
-**Signature:** `const binance: Adapter<BinanceSymbol, BinanceOptions>`
+Binance spot, as a REST snapshot plus a stream of changes. The first change has to reach the snapshot, and every later one has to start exactly one after the previous one ended.
 
-**Parameters:** connect takes a spot pair and optional depth and speed settings.
+```ts
+const binance: Adapter<BinanceSymbol, BinanceOptions>;
+```
 
-**Returns:** A feed with a public REST snapshot descriptor and WebSocket diff parser.
+Example:
 
-**Example:** `const spot = binance.connect(pair, limits);`
+```ts
+const book = createOrderBook({ adapter: binance, symbol: "BTCUSDT" });
+```
 
 ### `BinanceSymbol`
 
-**Signature:**
+Uppercase spot pair with no separator. A pair that does not exist fails as `rejected`, but not in a browser: Binance does not let web pages read that answer, so there it fails as `transport` and is retried.
 
 ```ts
-type BinanceSymbol =
-  `${Uppercase<string>}${"USDT" | "USDC" | "BTC" | "ETH" | "BNB" | "EUR" | "FDUSD" | "TRY"}`;
+type BinanceSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
 ```
 
-**Parameters:** Concatenate the uppercase base and one of USDT, USDC, BTC, ETH, BNB, EUR, FDUSD or TRY. Do not insert punctuation.
+Example:
 
-**Returns:** A typed spot pair. Runtime checks also reject separators.
-
-**Example:** `const pair: BinanceSymbol = "BTCUSDT";`
+```ts
+const symbol: BinanceSymbol = "ETHUSDT";
+const typed = "ethusdt".toUpperCase() as BinanceSymbol;
+```
 
 ### `BinanceOptions`
 
-**Signature:**
+Depth of the first snapshot and speed of the updates.
 
 ```ts
 interface BinanceOptions {
-  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000;
+  /** Levels per side in the snapshot, 1000 by default. Deeper levels stay unknown until they
+   * change, so levels can be missing once the price has moved beyond the snapshot. A larger
+   * limit reaches further and uses more of your request allowance. */
+  readonly limit?: 5 | 10 | 20 | 50 | 100 | 500 | 1000 | 5000 | 7500;
+  /** Milliseconds between updates, 100 by default. */
   readonly speed?: 100 | 1000;
 }
 ```
 
-**Parameters:** Snapshot levels per side and stream interval in milliseconds.
+Example:
 
-**Returns:** Options for adapterOptions or connect. Defaults are 1000 and 100 respectively.
+```ts
+const options: BinanceOptions = { limit: 5000, speed: 1000 };
+```
 
-**Example:** `const limits: BinanceOptions = { limit: 500, speed: 100 };`
-
-## Exports from `depthbook/okx`
+## `depthbook/okx`
 
 ### `okx`
 
-**Signature:** `const okx: Adapter<OkxSymbol>`
+OKX `books` channel, 400 levels per side. Every update names the one before it, even when OKX restarts its numbering.
 
-**Parameters:** connect takes the OKX instrument ID. No adapter-specific settings.
+```ts
+const okx: Adapter<OkxSymbol>;
+```
 
-**Returns:** A books feed with a subscription, ping and sequence-linked updates. Uses the exchange limit of 400 rows per side.
+Example:
 
-**Example:** `const books = okx.connect(instrument);`
+```ts
+const book = createOrderBook({ adapter: okx, symbol: "ETH-USDT" });
+```
+
+### `okxChecksum`
+
+The checksum OKX sent until 2026-06-23: a signed CRC32 over the best 25 bids and asks in turn. It only helps with old recordings, because live messages now carry a fixed zero.
+
+```ts
+function okxChecksum(bids: readonly Level[], asks: readonly Level[]): number;
+```
+
+Example:
+
+```ts
+const checksum = okxChecksum([["3366.1", "7"]], [["3366.8", "9"]]);
+```
 
 ### `OkxSymbol`
 
-**Signature:**
+Uppercase instrument with a hyphen. One that does not exist fails as `rejected`.
 
 ```ts
 type OkxSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
 ```
 
-**Parameters:** Hyphenated OKX identifier, not a Binance-style concatenation.
+Example:
 
-**Returns:** An instrument string. This type does not verify market availability.
+```ts
+const symbol: OkxSymbol = "BTC-USDT";
+```
 
-**Example:** `const instrument: OkxSymbol = "BTC-USDT";`
-
-### `okxChecksum`
-
-**Signature:** `okxChecksum(bids: readonly Level[], asks: readonly Level[]): number`
-
-**Parameters:** Best-first ungrouped pairs, preserving the original decimal text. At most 25 levels per side are used.
-
-**Returns:** Signed 32-bit legacy CRC32. Never compare a current fixed-zero field to this result.
-
-**Example:** `const crc = okxChecksum([bid], [["11", "2"]]);`
-
-## Exports from `depthbook/coinbase`
+## `depthbook/coinbase`
 
 ### `coinbase`
 
-**Signature:** `const coinbase: Adapter<CoinbaseSymbol>`
+Coinbase Advanced Trade `level2` channel, with every level of the book. One sequence counts all messages of the connection, including heartbeats and subscription notices.
 
-**Parameters:** connect takes one Advanced Trade product ID.
+```ts
+const coinbase: Adapter<CoinbaseSymbol>;
+```
 
-**Returns:** A public level2 and heartbeats feed. After the initial snapshot, control messages also advance sequence.
+Example:
 
-**Example:** `const market = coinbase.connect(product);`
+```ts
+const book = createOrderBook({ adapter: coinbase, symbol: "BTC-USD" });
+```
 
 ### `CoinbaseSymbol`
 
-**Signature:**
+Uppercase product with a hyphen. One that does not exist fails as `rejected`.
 
 ```ts
 type CoinbaseSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
 ```
 
-**Parameters:** A hyphenated product ID accepted by the public market endpoint.
+Example:
 
-**Returns:** A product string, not proof that the instrument is listed.
+```ts
+const symbol: CoinbaseSymbol = "BTC-USD";
+```
 
-**Example:** `const product: CoinbaseSymbol = "ETH-USD";`
-
-## Exports from `depthbook/kraken`
+## `depthbook/kraken`
 
 ### `kraken`
 
-**Signature:** `const kraken: Adapter<KrakenSymbol, KrakenOptions>`
+Kraken spot v2 `book` channel. Every message carries a checksum over the ten best levels, and the book has to match it. Kraken sends no sequence, so `seq` counts the book messages of the connection. A replay needs the original JSON text, because the zeros in it count.
 
-**Parameters:** `connect(symbol, options?)` accepts a v2 spot pair and the number of levels to subscribe to. Replay JSON text, not parsed objects. `JSON.parse` reviver `context.source` is [required](usage-policy.md#kraken-runtime-requirement); the first price or quantity fails with code `invalid` if source text is unavailable.
+```ts
+const kraken: Adapter<KrakenSymbol, KrakenOptions>;
+```
 
-**Returns:** An inline `book` feed. Each connection assigns a local counter starting at 1 to book messages only. The engine checks the unsigned top-10 CRC before exposing the new state. The counter cannot distinguish a network gap from a quiet market.
+Example:
 
-**Example:** `const krakenFeed = kraken.connect(krakenPair, krakenDepth);`
+```ts
+const book = createOrderBook({
+  adapter: kraken,
+  symbol: "ETH/USD",
+  adapterOptions: { depth: 25 },
+});
+```
+
+### `krakenChecksum`
+
+Kraken's checksum: an unsigned CRC32 over the best 10 asks and then the best 10 bids. Pass prices and sizes exactly as Kraken wrote them, because trailing zeros count.
+
+```ts
+function krakenChecksum(bids: readonly Level[], asks: readonly Level[]): number;
+```
+
+Example:
+
+```ts
+const checksum = krakenChecksum([["45283.5", "0.10000000"]], [["45285.2", "0.00100000"]]);
+```
 
 ### `KrakenSymbol`
 
-**Signature:**
+Uppercase spot pair with a slash. Bitcoin is BTC here, not XBT. A pair that does not exist fails as `rejected`.
 
 ```ts
 type KrakenSymbol = `${Uppercase<string>}/${Uppercase<string>}`;
 ```
 
-**Parameters:** A slash-separated v2 base and quote. Use BTC rather than XBT.
+Example:
 
-**Returns:** A typed Kraken pair, not a guarantee that the instrument is listed.
-
-**Example:** `const krakenPair: KrakenSymbol = "BTC/USD";`
+```ts
+const symbol: KrakenSymbol = "BTC/USD";
+```
 
 ### `KrakenOptions`
 
-**Signature:**
+How much of the book to follow.
 
 ```ts
 interface KrakenOptions {
+  /** Levels per side, 100 by default. */
   readonly depth?: 10 | 25 | 100 | 500 | 1000;
 }
 ```
 
-**Parameters:** `depth` defaults to 10 per side. This sets the wire subscription, not the number of grouped rows displayed.
+Example:
 
-**Returns:** The options accepted by `adapterOptions` or `kraken.connect`. Higher depths still verify only ten levels per side.
+```ts
+const options: KrakenOptions = { depth: 500 };
+```
 
-**Example:** `const krakenDepth: KrakenOptions = { depth: 25 };`
-
-### `krakenChecksum`
-
-**Signature:** `krakenChecksum(bids: readonly Level[], asks: readonly Level[]): number`
-
-**Parameters:** Raw decimal pairs sorted best first on each side after all updates and depth trimming. Pass bids first to the function. Internally it hashes the best ten asks first, then the best ten bids, retaining trailing zeros. Never supply grouped rows or reserialized numeric tokens.
-
-**Returns:** Unsigned IEEE CRC32 from 0 through 4294967295. Unlike OKX's placeholder, zero is a possible Kraken checksum.
-
-**Example:** `const unsigned = krakenChecksum([bid], [["11.0", "2.00"]]);`
-
-## Exports from `depthbook/bybit`
+## `depthbook/bybit`
 
 ### `bybit`
 
-**Signature:** `const bybit: Adapter<BybitSymbol, BybitOptions>`
+Bybit spot v5 `orderbook` channel. Update numbers have to grow, but Bybit does not promise that they grow by one, so a lost message can go unnoticed. A new snapshot replaces the book, for example after Bybit restarts.
 
-**Parameters:** `connect(symbol, options?)` accepts one uppercase spot pair and optional depth.
+```ts
+const bybit: Adapter<BybitSymbol, BybitOptions>;
+```
 
-**Returns:** A public v5 spot `orderbook` feed. The normalized sequence is update ID `u`, not the cross-depth `seq`. Larger delta IDs apply, duplicates drop and regressions resync. Every snapshot replaces both sides, even at the same ID or `u = 1`. No checksum is available and a forward jump does not establish a missing frame.
+Example:
 
-**Example:** `const bybitFeed = bybit.connect(bybitPair, bybitDepth);`
+```ts
+const book = createOrderBook({
+  adapter: bybit,
+  symbol: "BTCUSDT",
+  adapterOptions: { depth: 200 },
+});
+```
 
 ### `BybitSymbol`
 
-**Signature:**
+Uppercase spot pair with no separator. A pair that does not exist fails as `rejected`.
 
 ```ts
-type BybitSymbol = `${Uppercase<string>}${"USDT" | "USDC" | "BTC" | "ETH" | "EUR" | "BRL" | "TRY"}`;
+type BybitSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
 ```
 
-**Parameters:** Concatenate uppercase base and quote without punctuation.
+Example:
 
-**Returns:** A typed spot symbol. `connect` rejects separators at runtime.
-
-**Example:** `const bybitPair: BybitSymbol = "ETHUSDT";`
+```ts
+const symbol: BybitSymbol = "ETHUSDT";
+```
 
 ### `BybitOptions`
 
-**Signature:**
+How much of the book to follow.
 
 ```ts
 interface BybitOptions {
+  /** Levels per side, 50 by default. Bybit updates deeper books less often. */
   readonly depth?: 1 | 50 | 200 | 1000;
 }
 ```
 
-**Parameters:** Number of levels per side, default 50. Depth 1 is snapshot-only; the other depths support deltas.
-
-**Returns:** Settings accepted by `adapterOptions` or `bybit.connect`.
-
-**Example:** `const bybitDepth: BybitOptions = { depth: 200 };`
-
-## Exports from `depthbook/react`
-
-### `BookInput`
-
-**Signature:**
+Example:
 
 ```ts
-type BookInput<S extends string = string, O extends object = Record<string, never>> =
-  OrderBook | OrderBookOptions<S, O>;
+const options: BybitOptions = { depth: 200 };
 ```
 
-**Parameters:** A borrowed store or constructor options parameterized by symbol and adapter settings.
+## `depthbook/react`
 
-**Returns:** The accepted first argument of either hook.
+The components work without a stylesheet. `import "depthbook/react/styles.css"` adds columns, depth bars and colors. Set these variables on any element around them:
 
-**Example:** `const input: BookInput = book;`
-
-### `BookSelector`
-
-**Signature:** `type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T`
-
-**Parameters:** The current projection and version metadata.
-
-**Returns:** The selected T. Prefer a primitive or stable object to minimize renders.
-
-**Example:** `const midpoint: BookSelector<number | null> = (v) => v.mid;`
+- `--db-bid` and `--db-ask`: the color of each side, in the ladder and in the chart
+- `--db-bar-opacity`: strength of the depth bars
+- `--db-font-size`: text size of the ladder
+- `--db-muted` and `--db-line`: column titles and the line under them
+- `--db-focus`: outline of the side that has keyboard focus
 
 ### `useOrderBook`
 
-**Signature:** `useOrderBook(input: BookInput, options?: ViewOptions): OrderBookView` or `useOrderBook<T>(input: BookInput, options: ViewOptions | undefined, selector: BookSelector<T>): T`
-
-**Parameters:** A book or options, an optional ViewOptions projection, and optionally a selector as the third argument.
-
-**Returns:** The whole view without a selector, otherwise the inferred selection. Subscribe inside a React component or hook.
-
-**Example:** `const mid = useOrderBook(input, {}, midpoint);`
-
-### `useOrderBookLadder`
-
-**Signature:** `useOrderBookLadder(input: BookInput, options?: ViewOptions & LadderFormat): LadderModel`
-
-**Parameters:** Supply the same book or options plus optional grouping, levels and display callbacks.
-
-**Returns:** A view, display rows for both sides and a stable row props getter. Formatting never affects grouping or ordering.
-
-**Example:** `const rows = useOrderBookLadder(book, format);`
-
-### `LadderModel`
-
-**Signature:**
+Read an order book in a component. It renders at most once per display frame, or per `intervalMs`.
 
 ```ts
-interface LadderModel {
-  readonly bids: readonly LadderRow[];
-  readonly asks: readonly LadderRow[];
-  readonly getRowProps: (row: LadderRow) => RowProps;
-  readonly view: OrderBookView;
+function useOrderBook<S extends string, O extends object>(
+  input: BookInput<S, O>,
+  options?: ViewOptions,
+): OrderBookView;
+```
+
+Example:
+
+```ts
+const { bids, asks } = useOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 10 });
+```
+
+Read one value. The book renders the component again only when that value has changed.
+
+```ts
+function useOrderBook<S extends string, O extends object, T>(
+  input: BookInput<S, O>,
+  options: ViewOptions | undefined,
+  selector: BookSelector<T>,
+): T;
+```
+
+Example:
+
+```ts
+const mid = useOrderBook(book, {}, (view) => view.mid);
+const status = useOrderBook(book, {}, (_, snapshot) => snapshot.status);
+```
+
+### `BookInput`
+
+What the hooks accept: options, or a book.
+
+Options belong to the component. It connects after mounting, reconnects when the market or a setting changes and disconnects on unmount. You can write them inline, because equal values change nothing. Only a custom `adapter` or `scheduler` has to be created outside of the component, so that it is the same object every time. New `transport` functions are used from the next connection on. Two hooks with options are two connections.
+
+A book is only read. Whoever created it starts and closes it.
+
+```ts
+type BookInput<S extends string = string, O extends object = object> =
+  OrderBook | OrderBookOptions<S, O>;
+```
+
+Example:
+
+```tsx
+function Market({ input }: { input: BookInput }) {
+  return <OrderBookLadder view={useOrderBook(input)} />;
 }
 ```
 
-**Parameters:** No type parameters. Read the result of useOrderBookLadder.
+### `BookSelector`
 
-**Returns:** A headless model. getRowProps(row) returns RowProps, excluding the React key.
+Picks what a component needs from the book. Results are compared with `Object.is`, so return a primitive or an object that keeps its identity, such as `snapshot.status`.
 
-**Example:** `const model: LadderModel = rows;`
+```ts
+type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T;
+```
+
+Example:
+
+```ts
+const bestBid: BookSelector<string | undefined> = (view) => view.bids[0]?.price;
+```
+
+### `useOrderBookLadder`
+
+Rows for a ladder with your own markup. It needs no DOM, so it works in React Native too.
+
+```ts
+function useOrderBookLadder<S extends string, O extends object>(
+  input: BookInput<S, O>,
+  options: ViewOptions & LadderFormat = {},
+): LadderModel;
+```
+
+Example:
+
+```tsx
+const { bids, getRowProps } = useOrderBookLadder(book, { grouping: "0.5" });
+return bids.map((row) => (
+  <div key={row.key} {...getRowProps(row)}>
+    {row.displayPrice} {row.displaySize}
+  </div>
+));
+```
 
 ### `LadderRow`
 
-**Signature:**
+One row of a ladder, ready to show.
 
 ```ts
 interface LadderRow extends PriceLevel {
+  /** Side of the book. */
   readonly side: "bid" | "ask";
+  /** React key. It belongs to the price, not to the position in the list. */
   readonly key: string;
+  /** `total` as a share of `maxTotal`, from 0 to 1: the length of a depth bar. */
   readonly fraction: number;
+  /** Price after `formatPrice`. */
   readonly displayPrice: string;
+  /** Size after `formatSize`. */
   readonly displaySize: string;
+  /** Total after `formatSize`, or rounded to 8 significant digits without it. */
   readonly displayTotal: string;
 }
 ```
 
-**Parameters:** Raw price, size and total plus side, price-based key, depth fraction and display fields.
+Example:
 
-**Returns:** Use displayPrice, displaySize and displayTotal as text. Use key, not formatted price, for identity.
-
-**Example:** `const row: LadderRow | undefined = model.bids[0];`
+```tsx
+const bar = <span style={{ width: `${100 * row.fraction}%` }} />;
+```
 
 ### `RowProps`
 
-**Signature:**
+Attributes for the element of a row. React wants the key separately.
 
 ```ts
 interface RowProps {
+  /** Table semantics. Give the parent the role `rowgroup` or `table`. */
   readonly role: "row";
+  /** Side of the row, for styles. */
   readonly "data-side": LadderRow["side"];
+  /** Raw price, for event handlers and tests. */
   readonly "data-price": string;
 }
 ```
 
-**Parameters:** Produced by getRowProps for a LadderRow.
+Example:
 
-**Returns:** Attributes role, data-side and data-price to spread onto the row. Pass key independently.
+```tsx
+const element = <div key={row.key} {...getRowProps(row)} />;
+```
 
-**Example:** `const props: RowProps | undefined = row && model.getRowProps(row);`
+### `LadderModel`
 
-### `LadderDecimals`
-
-**Signature:**
+What `useOrderBookLadder` returns. It stays the same object until the book or a formatter changes.
 
 ```ts
-interface LadderDecimals {
-  readonly price?: number;
-  readonly size?: number;
+interface LadderModel {
+  /** Best bid first. */
+  readonly bids: readonly LadderRow[];
+  /** Best ask first. Reverse a copy for a ladder with the asks on top. */
+  readonly asks: readonly LadderRow[];
+  /** Attributes to spread on the element of a row. */
+  readonly getRowProps: (row: LadderRow) => RowProps;
+  /** The view behind the rows, with the spread, the midpoint and the imbalance. */
+  readonly view: OrderBookView;
 }
 ```
 
-**Parameters:** Optional integer decimal counts from 0 to 100 inclusive. They are display scales, not tick sizes.
-
-**Returns:** An independent override for each column. Size precision is also used for totals.
-
-**Example:** `const decimals: LadderDecimals = { price: 2, size: 4 };`
-
-### `LadderFormat`
-
-**Signature:**
+Example:
 
 ```ts
-interface LadderFormat {
-  readonly formatPrice?: (price: string) => string;
-  readonly formatSize?: (quantity: string | number) => string;
-}
+const { bids, asks, view }: LadderModel = useOrderBookLadder(book);
 ```
 
-**Parameters:** The price callback gets raw price text. The size callback gets raw quantity text or the numeric cumulative total.
+### `OrderBookLadder`
 
-**Returns:** Display strings. Omit either function to keep the corresponding default rendering.
+Bids and asks as two tables that scroll on their own. Only the visible rows are mounted. Tab reaches a side, and the arrow keys, Page Up, Page Down, Home and End scroll it.
 
-**Example:** `const labels: LadderFormat = { formatPrice: (p) => "USD " + p };`
+```ts
+function OrderBookLadder(props: LadderProps): ReactElement;
+```
 
-### `createLadderFormat`
+Example:
 
-**Signature:** `createLadderFormat(view: OrderBookView, decimals?: LadderDecimals): Required<LadderFormat>`
-
-**Parameters:** A current view and optional fixed scales. Without overrides, infer the maximum decimal count for each field across both sides. An empty side contributes no digits.
-
-**Returns:** Two callbacks for the component or hook. Positive string decimals round half up without conversion to Number; totals use numeric toFixed. Pass explicit scales to prevent changes as visible levels change.
-
-**Example:** `const format = createLadderFormat(view, decimals);`
+```tsx
+return <OrderBookLadder view={view} height={240} />;
+```
 
 ### `LadderProps`
 
-**Signature:**
+Props of `OrderBookLadder`.
 
 ```ts
 interface LadderProps extends LadderFormat {
+  /** What to show, from `useOrderBook` or `getView`. */
   readonly view: OrderBookView;
+  /** Height of the rows of one side in CSS pixels, 320 by default. */
   readonly height?: number;
+  /** Height of one row in CSS pixels, 28 by default. */
   readonly rowHeight?: number;
 }
 ```
 
-**Parameters:** A view, optional positive height and rowHeight in CSS pixels, and optional display callbacks.
+Example:
 
-**Returns:** Props for OrderBookLadder. Defaults are 320 and 28 pixels.
+```ts
+const props: LadderProps = { view, height: 320, rowHeight: 28 };
+```
 
-**Example:** `const table: LadderProps = { view, height: 240, ...format };`
+### `DepthChart`
 
-### `OrderBookLadder`
+Cumulative size against price, with the midpoint in the middle. Screen readers get a summary as text.
 
-**Signature:** `OrderBookLadder(props: LadderProps): ReactElement`
+```ts
+function DepthChart(props: DepthChartProps): ReactElement;
+```
 
-**Parameters:** A view with optional layout and formatting props.
+Example:
 
-**Returns:** Two virtualized tables, keyed by raw price, with independent keyboard scrolling.
-
-**Example:** `<OrderBookLadder {...table} />`
+```tsx
+return <DepthChart view={view} />;
+```
 
 ### `DepthChartProps`
 
-**Signature:**
+Props of `DepthChart`.
 
 ```ts
 interface DepthChartProps {
+  /** What to draw, from `useOrderBook` or `getView`. More levels show more of the market. */
   readonly view: OrderBookView;
+  /** Height in CSS pixels, 180 by default. The width follows the container. */
   readonly height?: number;
 }
 ```
 
-**Parameters:** A view and optional canvas height in CSS pixels.
+Example:
 
-**Returns:** Props for DepthChart. Default height is 180 pixels.
+```ts
+const props: DepthChartProps = { view, height: 200 };
+```
 
-**Example:** `const chart: DepthChartProps = { view, height: 180 };`
+### `SyncStatusBadge`
 
-### `DepthChart`
+The state of the book as a word. Screen readers announce it when it changes.
 
-**Signature:** `DepthChart(props: DepthChartProps): ReactElement`
+```ts
+function SyncStatusBadge(props: SyncStatusBadgeProps): ReactElement;
+```
 
-**Parameters:** Current depth view and optional height.
+Example:
 
-**Returns:** A responsive canvas plus text summary. The backing resolution tracks pixel density.
-
-**Example:** `<DepthChart {...chart} />`
+```tsx
+return <SyncStatusBadge status={status} />;
+```
 
 ### `SyncStatusBadgeProps`
 
-**Signature:**
+Props of `SyncStatusBadge`.
 
 ```ts
 interface SyncStatusBadgeProps {
+  /** From `getSnapshot`, or from a hook that selects it. */
   readonly status: SyncStatus;
 }
 ```
 
-**Parameters:** The current status object, not the whole snapshot.
+Example:
 
-**Returns:** Props for SyncStatusBadge.
+```ts
+const props: SyncStatusBadgeProps = { status: book.getSnapshot().status };
+```
 
-**Example:** `const badge: SyncStatusBadgeProps = { status };`
+### `createLadderFormat`
 
-### `SyncStatusBadge`
+Print every row with the same number of decimals, so that the columns line up. Name the places yourself if they should not change with the visible levels.
 
-**Signature:** `SyncStatusBadge(props: SyncStatusBadgeProps): ReactElement`
+```ts
+function createLadderFormat(
+  view: OrderBookView,
+  decimals: LadderDecimals = {},
+): Required<LadderFormat>;
+```
 
-**Parameters:** The status to announce.
+Example:
 
-**Returns:** A status region with a data-state attribute, not a network health guarantee.
+```tsx
+const format = createLadderFormat(view, { price: 2, size: 4 });
+return <OrderBookLadder view={view} {...format} />;
+```
 
-**Example:** `<SyncStatusBadge {...badge} />`
+### `LadderFormat`
 
-### `depthbook/react/styles.css`
+How to print prices and sizes. It changes what is shown, never what is sorted or compared.
 
-**Signature:** `import "depthbook/react/styles.css"`
+```ts
+interface LadderFormat {
+  /** Receives the price text of the view. Without it the text is shown unchanged. */
+  readonly formatPrice?: (price: string) => string;
+  /** Receives a size as text, or a running total as a number. */
+  readonly formatSize?: (quantity: string | number) => string;
+}
+```
 
-**Parameters:** No parameters. Use a CSS-capable bundler; customize the variables listed above.
+Example:
 
-**Returns:** A stylesheet side effect with no JavaScript value. It respects reduced motion.
+```ts
+const format: LadderFormat = { formatPrice: (price) => `$${price}` };
+```
 
-**Example:** `import "depthbook/react/styles.css";`
+### `LadderDecimals`
 
-## Exports from `depthbook/testing`
+How many decimal places to print, each from 0 to 100. One that you leave out is the largest number of places in any row of the view.
+
+```ts
+interface LadderDecimals {
+  /** Places for prices. */
+  readonly price?: number;
+  /** Places for sizes and totals. */
+  readonly size?: number;
+}
+```
+
+Example:
+
+```ts
+const decimals: LadderDecimals = { price: 2, size: 5 };
+```
+
+## `depthbook/testing`
 
 ### `createReplay`
 
-**Signature:** `createReplay(rest?: unknown): Replay`
+Replay recorded messages through any adapter. `rest` answers every snapshot request, one microtask later. Of the built-in adapters only Binance needs it.
 
-**Parameters:** Optional decoded REST snapshot returned by the fake loader.
+```ts
+function createReplay(rest?: unknown): Replay;
+```
 
-**Returns:** A manual transport controller for one book. No network I/O.
+Example:
 
-**Example:** `const replay = createReplay();`
+```ts
+const replay = createReplay();
+const book = createOrderBook({
+  adapter: okx,
+  symbol: "BTC-USDT",
+  transport: replay.transport,
+});
+```
 
 ### `Replay`
 
-**Signature:**
+A connection that you play by hand. Everything acts on the newest one the book has opened.
 
 ```ts
 interface Replay {
+  /** Pass it to `createOrderBook`. Use one replay per book. */
   readonly transport: Transport;
+  /** Open the connection. The book now subscribes and asks for its REST snapshot, if any. */
   readonly open: () => void;
+  /** Deliver one message: recorded text, or an object that is sent as JSON. Kraken needs the
+   * text, because its checksum counts the zeros in it. */
   readonly send: (message: unknown) => void;
+  /** Break the connection. The book opens a new one after its retry delay. */
   readonly disconnect: () => void;
 }
 ```
 
-**Parameters:** After book.start(), call open(), send a raw object or text, or disconnect() to simulate closure.
+Example:
 
-**Returns:** The transport and manual controls. Control methods return void.
-
-**Example:** `const tape: Replay = replay;`
+```ts
+book.start();
+replay.open();
+replay.send(message);
+replay.disconnect();
+```
 
 ### `createMockFeed`
 
-**Signature:** `createMockFeed(random?: () => number): MockFeed`
+Simulate a market without a network: 240 levels per side that drift at random. Pass your own random numbers, from 0 up to but not including 1, to get the same market every time.
 
-**Parameters:** Optional random source returning values in [0, 1). Defaults to Math.random.
+```ts
+function createMockFeed(random: () => number = Math.random): MockFeed;
+```
 
-**Returns:** Offline options plus controls. The initial rate is 12 updates per second with two ticks of volatility.
+Example:
 
-**Example:** `const simulated = createMockFeed(() => 0.5);`
+```ts
+const feed = createMockFeed();
+const book = createOrderBook(feed.options);
+book.start();
+```
 
 ### `MockFeed`
 
-**Signature:**
+A simulated market and its controls.
 
 ```ts
 interface MockFeed {
+  /** Pass it to `createOrderBook` or to a hook. */
   readonly options: OrderBookOptions<"MOCK">;
+  /** Updates per second, a positive integer. 12 at first. */
   readonly setRate: (rate: number) => void;
+  /** Largest price move per update, a positive integer. 2 at first. */
   readonly setVolatility: (ticks: number) => void;
+  /** Lose the next update. The book notices, hides its prices and recovers. */
   readonly injectGap: () => void;
 }
 ```
 
-**Parameters:** Pass options to createOrderBook. Rates and volatility are positive integers; injectGap takes no arguments.
+Example:
 
-**Returns:** Control methods return void. injectGap skips a sequence on the next delta to exercise real recovery.
-
-**Example:** `const mock: MockFeed = simulated;`
+```ts
+feed.setRate(30);
+feed.injectGap();
+```

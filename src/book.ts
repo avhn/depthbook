@@ -10,17 +10,18 @@ import {
 const decimal = /^\d+(?:\.\d+)?$/;
 
 // Reject price aliases that would silently merge distinct ticks in the numeric index.
-// A zero price is never valid, while a zero size is a delete only when written as zero.
-function numberOf(text: string, isPrice: boolean) {
+// Only a size may be zero, and only when it is written as zero: that is a delete.
+function numberOf(text: string, kind: "price" | "size" | "grouping") {
   const value = Number(text);
   if (
     typeof text !== "string" ||
     text.length > 100 ||
     !decimal.test(text) ||
     !Number.isFinite(value) ||
-    (value === 0 && (isPrice || /[1-9]/.test(text)))
+    (value === 0 && (kind !== "size" || /[1-9]/.test(text)))
   ) {
-    throw new BookError("invalid", "Invalid decimal level");
+    const hint = kind === "grouping" ? ', use decimal text such as "0.5"' : "";
+    throw new BookError("invalid", `Invalid ${kind} ${JSON.stringify(text)}${hint}`);
   }
   return value;
 }
@@ -51,11 +52,14 @@ class Side {
       this.keys = [];
     }
     for (const [price, size] of levels) {
-      const key = numberOf(price, true);
-      const quantity = numberOf(size, false);
+      const key = numberOf(price, "price");
+      const quantity = numberOf(size, "size");
       const previous = this.rows.get(key);
       if (previous && previous[0] !== price && canonical(previous[0]) !== canonical(price)) {
-        throw new BookError("invalid", "Price exceeds numeric key precision");
+        throw new BookError(
+          "invalid",
+          `Price ${price} has more digits than a number can tell apart`,
+        );
       }
       if (quantity) {
         this.rows.set(key, [price, size]);
@@ -157,9 +161,9 @@ function project(
   return { rows, total };
 }
 
-export function positive(value: number) {
+export function positive(value: number, name: string) {
   if (!Number.isSafeInteger(value) || value < 1) {
-    throw new RangeError("Expected a positive integer");
+    throw new RangeError(`${name} must be a positive integer, got ${value}`);
   }
   return value;
 }
@@ -193,8 +197,8 @@ export class Book {
   }
 
   view({ levels = 20, grouping }: ViewOptions = {}): OrderBookView {
-    positive(levels);
-    if (grouping !== undefined) numberOf(grouping, true);
+    positive(levels, "levels");
+    if (grouping !== undefined) numberOf(grouping, "grouping");
     const key = `${levels}/${grouping ?? ""}`;
     const cached = this.views.get(key);
     if (cached) return cached;

@@ -1,23 +1,18 @@
-import { defineAdapter, type Frame } from "depthbook";
+import { BookError, defineAdapter, type Frame } from "depthbook";
 
-// Example wire format: snapshot|sequence|price|size or update|sequence|price|size.
+// The messages of this feed: snapshot|1|10.02|2, update|2|10.03|3, heartbeat, error|reason
 export const quotes = defineAdapter({
-  name: "One-sided sample",
+  name: "Example",
   connect(symbol: "ABC-USD", options?: { region: "eu" | "us" }) {
     return {
       url: `wss://${options?.region ?? "eu"}.example.invalid/${symbol}`,
       parse(text): Frame[] {
-        const fields = text.split("|");
-        const [type, id, price, size] = fields;
-        if (
-          fields.length !== 4 ||
-          !id ||
-          !/^\d+$/.test(id) ||
-          !price ||
-          !size ||
-          (type !== "snapshot" && type !== "update")
-        )
-          throw new Error("Invalid quote");
+        const [type, id = "", price = "", size = ""] = text.split("|");
+        if (type === "heartbeat") return [];
+        if (type === "error") throw new BookError("rejected", id);
+        if ((type !== "snapshot" && type !== "update") || !/^\d+$/.test(id)) {
+          throw new Error("Unexpected message");
+        }
         return [
           {
             kind: type === "snapshot" ? "snapshot" : "delta",

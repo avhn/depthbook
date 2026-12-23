@@ -15,17 +15,9 @@ import {
 } from "./types.js";
 export * from "./types.js";
 
-/** Define a reusable protocol. Annotate connect parameters to infer its symbol and options.
- * @example const custom = defineAdapter({name:'custom',connect:(s:'X')=>({url:s,parse:()=>[]}),sequence:()=> 'gap'});
- */
-export function defineAdapter<S extends string, O extends object = Record<string, never>>(
-  adapter: Adapter<S, O>,
-): Adapter<S, O> {
-  return adapter;
-}
-
 function after(ms: number, run: () => void) {
-  const handle = setTimeout(run, ms);
+  // A longer delay overflows, and the timer would run at once.
+  const handle = setTimeout(run, Math.min(ms, 2 ** 31 - 1));
   return () => clearTimeout(handle);
 }
 
@@ -33,19 +25,27 @@ const defaults: Scheduler = {
   after,
   random: Math.random,
   frame(run) {
-    if (typeof requestAnimationFrame === "undefined") return after(16, run);
-    const handle = requestAnimationFrame(run);
-    return () => cancelAnimationFrame(handle);
+    if (typeof requestAnimationFrame === "undefined") after(16, run);
+    else requestAnimationFrame(run);
   },
 };
 
 async function load(url: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(url, { signal, credentials: "omit" });
-  if (!response.ok) throw new BookError("transport", `Snapshot HTTP ${response.status}`);
-  return response.json();
+  if (response.ok) return response.json();
+  // 400 and 404 are answers about the request itself, so repeating it cannot help.
+  const refused = response.status === 400 || response.status === 404;
+  const reason = (await response.text()).slice(0, 200);
+  throw new BookError(
+    refused ? "rejected" : "transport",
+    `HTTP ${response.status} ${reason}`.trimEnd(),
+  );
 }
 
 function open(url: string): Socket {
+  if (typeof WebSocket === "undefined") {
+    throw new BookError("rejected", "This runtime has no WebSocket. Pass one as transport.socket");
+  }
   const native = new WebSocket(url);
   const socket: Socket = {
     onopen: null,
@@ -58,73 +58,124 @@ function open(url: string): Socket {
   native.onopen = () => socket.onopen?.();
   native.onmessage = (event) => socket.onmessage?.(event);
   native.onerror = () => socket.onerror?.();
-  native.onclose = () => socket.onclose?.();
+  native.onclose = (event) => socket.onclose?.(event);
   return socket;
 }
 
-function createNotifications(read: () => BookSnapshot, scheduler: Scheduler, intervalMs?: number) {
+function reasonOf(cause: unknown) {
+  try {
+    return String(cause instanceof Error ? cause.message : cause);
+  } catch {
+    // Anything can be thrown, even an object without a text form.
+    return "Unknown error";
+  }
+}
+
+function createNotifications(
+  market: string,
+  read: () => BookSnapshot,
+  scheduler: Scheduler,
+  intervalMs?: number,
+) {
   const listeners: { [K in keyof BookEvents]: Set<(payload: BookEvents[K]) => void> } = {
     status: new Set(),
     error: new Set(),
     update: new Set(),
     resync: new Set(),
   };
-  let pendingUpdate: Cancel | undefined;
+  let isUpdatePending = false;
 
+  // Returns false when nobody is listening.
   function emit<K extends keyof BookEvents>(key: K, payload: BookEvents[K]) {
-    for (const listener of [...listeners[key]]) {
-      // A prior listener can synchronously close or restart the book.
-      if ((key === "status" || key === "resync") && payload !== read().status) break;
+    const current = [...listeners[key]];
+    for (const listener of current) {
+      // An earlier listener can close or restart the book. The others hear about that instead.
+      if (key !== "error" && payload !== (key === "update" ? read() : read().status)) break;
       try {
         listener(payload);
       } catch (cause) {
         if (key !== "error") {
-          emit("error", new BookError("listener", `Failed ${key} listener`, { cause }));
+          const message = `${market}: A listener for "${key}" threw: ${reasonOf(cause)}`;
+          emit("error", new BookError("listener", message, { cause }));
         }
       }
     }
+    return current.length > 0;
   }
 
   function flushUpdate() {
-    pendingUpdate = undefined;
+    isUpdatePending = false;
     emit("update", read());
   }
 
   function notify(status?: SyncStatus) {
     // Coalesce renders, not transitions. The queued callback reads the latest snapshot.
-    pendingUpdate ??=
-      intervalMs === undefined
-        ? scheduler.frame(flushUpdate)
-        : scheduler.after(intervalMs, flushUpdate);
+    if (!isUpdatePending) {
+      isUpdatePending = true;
+      if (intervalMs === undefined) scheduler.frame(flushUpdate);
+      else scheduler.after(intervalMs, flushUpdate);
+    }
     if (status) emit("status", status);
   }
 
   const off: OrderBook["off"] = (key, listener) => {
-    const remove = () => {
-      listeners[key].delete(listener);
-    };
-    remove();
-    return remove;
+    listeners[key].delete(listener);
   };
   const on: OrderBook["on"] = (key, listener) => {
     listeners[key].add(listener);
+    let isActive = true;
     return () => {
-      off(key, listener);
+      // Somebody may have added the same listener again since.
+      if (isActive) off(key, listener);
+      isActive = false;
     };
   };
   return { emit, notify, on, off };
 }
 
-function connectionError(cause: unknown) {
-  if (cause instanceof BookError) return cause;
-  const message = cause instanceof Error ? cause.message : "Connection failed";
-  return new BookError("transport", message, { cause });
+// Name the market in every message, because an app can log several books.
+function connectionError(market: string, cause: unknown) {
+  const known = cause instanceof BookError;
+  const origin = known ? cause.cause : cause;
+  return new BookError(
+    known ? cause.code : "transport",
+    `${market}: ${reasonOf(cause)}`,
+    origin === undefined ? undefined : { cause: origin },
+  );
+}
+
+// Read exchange data. If that fails, quote it, because the message itself is the best clue.
+function decode<T>(data: unknown, parse: () => T): T {
+  try {
+    return parse();
+  } catch (cause) {
+    // Any other code is a decision by the adapter, such as a refusal.
+    if (cause instanceof BookError && cause.code !== "invalid") throw cause;
+    const text = typeof data === "string" ? data : String(JSON.stringify(data));
+    const sample = text.length > 200 ? `${text.slice(0, 200)}...` : text;
+    throw new BookError("invalid", `${reasonOf(cause)} in ${sample}`, { cause });
+  }
 }
 
 const empty = { seq: null, ts: null, checksum: "unavailable" } as const;
 
-/** Create an idle book. Calling start opens a connection; close cancels all retries.
- * @example const book = createOrderBook({ adapter: okx, symbol: 'BTC-USDT' }); book.start();
+interface Connection {
+  book: Book;
+  live: boolean;
+  // Metadata of the last accepted frame, and how many there have been.
+  latest: Pick<BookSnapshot, "seq" | "ts" | "checksum">;
+  updates: number;
+  readonly stop: Cancel;
+}
+
+/** Create the order book of one market. It stays idle until you call `start`, so it is safe to
+ * create while a server renders. Throws a `RangeError` if a number in the options is not a
+ * positive integer.
+ * @example
+ * const book = createOrderBook({ adapter: okx, symbol: "BTC-USDT" });
+ * book.on("error", (error) => console.warn(error.code, error.message));
+ * book.subscribe(() => console.log(book.getView({ levels: 1 })));
+ * book.start();
  */
 export function createOrderBook<S extends string, O extends object = Record<string, never>>(
   options: OrderBookOptions<S, O>,
@@ -139,220 +190,357 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     intervalMs,
     depthLimit,
   } = options;
-  positive(staleMs);
-  if (intervalMs !== undefined) positive(intervalMs);
-  if (depthLimit !== undefined) positive(depthLimit);
-  if (adapter.feedDepth !== undefined) positive(adapter.feedDepth);
+  positive(staleMs, "staleMs");
+  if (intervalMs !== undefined) positive(intervalMs, "intervalMs");
+  if (depthLimit !== undefined) positive(depthLimit, "depthLimit");
+  if (adapter.feedDepth !== undefined) positive(adapter.feedDepth, "feedDepth");
 
+  const market = `${adapter.name} ${symbol}`;
   // Keep unbridged or partially replayed data out of render paths, even for synchronous readers.
   const emptyBook = new Book();
-  let data = new Book(depthLimit, adapter.feedDepth);
   let state: BookSnapshot = { version: 0, status: { state: "idle" }, updates: 0, ...empty };
-  const { emit, notify, on, off } = createNotifications(() => state, scheduler, intervalMs);
-  let cancelConnection: Cancel | undefined;
+  const { emit, notify, on, off } = createNotifications(market, () => state, scheduler, intervalMs);
+  // Readers see the active connection. A spare one synchronizes out of sight to check it.
+  let active: Connection | undefined;
+  let spare: Connection | undefined;
+  let cancelRetry: Cancel | undefined;
   let generation = 0;
   let attempt = 0;
   let running = false;
+  let checkMs = staleMs;
+  let failedChecks = 0;
 
-  function publish(change: Partial<BookSnapshot>, cancel?: Cancel) {
-    state = { ...state, ...change, version: state.version + 1 };
-    // Cancellation may synchronously read the book or start another transition.
+  // One step at a time. A callback can make a socket deliver the next message early, and that has
+  // to wait until the current one has been judged as a whole. Closing and failing never wait.
+  const steps: (() => void)[] = [];
+  function takeTurn(step: () => void) {
+    if (steps.push(step) > 1) return;
     try {
-      cancel?.();
-    } catch (cause) {
-      emit("error", new BookError("transport", "Failed to close socket", { cause }));
+      for (const next of steps) next();
+    } finally {
+      steps.length = 0;
     }
-    notify(change.status);
+  }
+
+  type Stoppable = { readonly stop?: Cancel | undefined } | undefined;
+
+  function stop(finished: Stoppable) {
+    // This may synchronously read the book or start another transition.
+    try {
+      finished?.stop?.();
+    } catch (cause) {
+      emit("error", new BookError("transport", `${market}: Failed to close the socket`, { cause }));
+    }
+  }
+
+  function publish(change: Partial<BookSnapshot>, ...finished: Stoppable[]) {
+    const version = state.version + 1;
+    state = { ...state, ...change, version };
+    finished.forEach(stop);
+    // Whatever changed the book while something stopped has told everybody already.
+    if (state.version === version) notify(change.status);
   }
 
   function reset(status: SyncStatus) {
-    // Invalidate callbacks before closing the socket or aborting a pending snapshot.
+    // Disown everything before stopping it, so nothing that it still delivers counts.
     generation++;
-    const cancel = cancelConnection;
-    cancelConnection = undefined;
-    data = new Book(depthLimit, adapter.feedDepth);
-    publish({ ...empty, status }, cancel);
+    const finished = [active, spare, { stop: cancelRetry }];
+    active = undefined;
+    spare = undefined;
+    cancelRetry = undefined;
+    publish({ ...empty, status }, ...finished);
   }
 
   function scheduleRetry(error: BookError, retryGeneration: number) {
-    if (!running || generation !== retryGeneration) return;
+    // The scheduler and the listeners can close or restart the book, so look again after them.
+    const isDue = () => running && generation === retryGeneration;
     const maxDelay = Math.min(30000, 500 * 2 ** attempt);
     const delay = Math.round(maxDelay * (0.5 + scheduler.random() / 2));
+    if (!isDue()) return;
     const status = { state: "resyncing", error, attempt: ++attempt, delay } as const;
-    cancelConnection = scheduler.after(delay, () => {
-      if (running && generation === retryGeneration) connect();
-    });
     publish({ status });
-    if (generation === retryGeneration) emit("resync", status);
+    emit("resync", status);
+    const cancel = scheduler.after(delay, () => connect(false));
+    if (isDue()) cancelRetry = cancel;
+    else cancel();
   }
 
-  function createFrameHandler(isCurrent: () => boolean, markLive: () => void) {
+  function connect(asSpare: boolean) {
+    const abort = new AbortController();
     const buffered: Frame[] = [];
+    let activeSocket: Socket | undefined;
+    let cancelSilence: Cancel | undefined;
+    let cancelCheck: Cancel | undefined;
+    let cancelPing: Cancel | undefined;
+    let awaited = "a connection";
     let awaitingFirstDelta = true;
+    let changed = false;
+    const self: Connection = {
+      book: new Book(depthLimit, adapter.feedDepth),
+      live: false,
+      latest: empty,
+      updates: 0,
+      stop() {
+        cancelSilence?.();
+        cancelCheck?.();
+        cancelPing?.();
+        abort.abort();
+        activeSocket?.close();
+      },
+    };
+    const isCurrent = () => self === active || self === spare;
+
+    // Only the active connection shows its progress.
+    function enter(phase: "connecting" | "buffering" | "snapshot" | "replaying") {
+      if (self === active) publish({ status: { state: phase } });
+    }
+
+    function fail(cause: unknown) {
+      const error = connectionError(market, cause);
+      // Look after that, because reading what was thrown can run code that closes the book.
+      if (!isCurrent()) return;
+      const refused = error.code === "rejected";
+      if (self === spare && !refused && ++failedChecks < 3) {
+        // The check failed, not the book. The next one is already scheduled. After three in a row
+        // nobody can tell whether the prices still hold, so the book starts over.
+        spare = undefined;
+        stop(self);
+        return;
+      }
+      // Asking again cannot change a refusal, so wait for the next start().
+      if (refused) running = false;
+      const nextGeneration = generation + 1;
+      reset({ state: error.code === "stale" ? "stale" : "error", error });
+      // A book that will stay empty must not do so without a word.
+      if (!emit("error", error) && refused) console.error(error);
+      // Reset advances once. Any further change means a listener took over the lifecycle.
+      scheduleRetry(error, nextGeneration);
+    }
+
+    // Opening, messages, the snapshot and every timer go through here.
+    function guard(run: () => void) {
+      takeTurn(() => {
+        if (!isCurrent()) return;
+        try {
+          run();
+        } catch (error) {
+          fail(error);
+        }
+      });
+    }
+
+    // Replace a timer of this connection. None outlives it, even if the scheduler closes the book.
+    // One that has been replaced while it waited for its turn does nothing.
+    function rearm(previous: Cancel | undefined, ms: number, run: () => void) {
+      previous?.();
+      let isCanceled = false;
+      const clear = scheduler.after(ms, () => {
+        guard(() => {
+          if (!isCanceled) run();
+        });
+      });
+      function cancel() {
+        isCanceled = true;
+        clear();
+      }
+      if (!isCurrent()) cancel();
+      return cancel;
+    }
+
+    function armSilence() {
+      cancelSilence = rearm(cancelSilence, staleMs, () => {
+        throw new BookError("stale", `Waited ${staleMs} ms for ${awaited}`);
+      });
+    }
+
+    // The exchange still answers, but no level has changed. Either the market is quiet or the
+    // subscription died without a word. A second connection finds out, and takes over if it
+    // synchronizes. Each check doubles the wait for the next one, and each change shortens it a
+    // little, so it settles above the usual pause between two changes.
+    function armCheck() {
+      cancelCheck = rearm(cancelCheck, checkMs, () => {
+        if (!spare) {
+          checkMs = Math.min(checkMs * 2, staleMs * 16);
+          connect(true);
+        }
+        armCheck();
+      });
+    }
+
+    function markChanged() {
+      checkMs = Math.max(staleMs, Math.floor(checkMs * 0.99));
+      const unneeded = spare;
+      spare = undefined;
+      stop(unneeded);
+      armCheck();
+    }
+
+    function markLive(ping: string | undefined) {
+      if (self.live || !isCurrent()) return;
+      self.live = true;
+      failedChecks = 0;
+      awaited = "any message";
+      if (self === spare) {
+        const replaced = active;
+        active = self;
+        spare = undefined;
+        publish({ ...self.latest, updates: state.updates + self.updates }, replaced);
+      } else {
+        attempt = 0;
+        publish({ status: { state: "live" } });
+      }
+      armSilence();
+      armCheck();
+      schedulePing(ping);
+    }
+
+    // The message after a ping starts the wait for the next one. If a ping did that, it would be a
+    // chain of timers. Browsers slow those down in a hidden tab, and without its answers a quiet
+    // market looks dead.
+    function schedulePing(text: string | undefined) {
+      if (!text || cancelPing) return;
+      cancelPing = rearm(undefined, Math.min(15000, Math.ceil(staleMs / 2)), () => {
+        cancelPing = undefined;
+        activeSocket?.send(text);
+      });
+    }
 
     // Returns true to apply the frame and false to drop a stale delta. Throws on a gap or bad
     // metadata, and clears awaitingFirstDelta once the snapshot bridge is crossed.
     function checkSequence(frame: Frame) {
+      const previous = self.latest.seq;
       if (!Number.isSafeInteger(frame.seq) || frame.seq < 0 || !Number.isFinite(frame.ts)) {
-        throw new BookError("invalid", "Invalid sequence or timestamp");
+        throw new BookError("invalid", `Invalid sequence ${frame.seq} or timestamp ${frame.ts}`);
       }
       if (frame.kind !== "delta") {
-        if (state.seq !== null) throw new BookError("gap", "Unexpected replacement snapshot");
+        if (previous !== null) throw new BookError("gap", "Unexpected replacement snapshot");
         return true;
       }
-      const verdict =
-        state.seq === null ? "gap" : adapter.sequence(state.seq, frame, awaitingFirstDelta);
+      if (previous === null) throw new BookError("gap", "Expected a snapshot before any update");
+      const verdict = adapter.sequence(previous, frame, awaitingFirstDelta);
       if (verdict === "drop") return false;
       if (verdict !== "apply") {
-        throw new BookError("gap", `Sequence discontinuity: ${state.seq} to ${frame.seq}`);
+        throw new BookError("gap", `Update ${frame.seq} does not follow ${previous}`);
       }
       awaitingFirstDelta = false;
       return true;
     }
 
+    // A callback can close or restart the book in here. That does no harm, because nobody reads
+    // what is left of this connection.
     function apply(frame: Frame) {
-      if (!checkSequence(frame) || !isCurrent()) return;
+      if (!isCurrent() || !checkSequence(frame) || !isCurrent()) return;
       // A checksum callback can read the book. Keep unverified changes private until it returns.
-      const candidate = frame.checksum === undefined ? data : data.copy();
+      const candidate = frame.checksum === undefined ? self.book : self.book.copy();
       candidate.apply(frame);
       if (
         frame.checksum !== undefined &&
         (!adapter.checksum || candidate.checksum(adapter.checksum) !== frame.checksum)
       ) {
-        throw new BookError("checksum", `Checksum mismatch at ${frame.seq}`);
+        throw new BookError("checksum", `Checksum mismatch after update ${frame.seq}`);
       }
-      if (!isCurrent()) return;
-      data = candidate;
-      publish({
+      self.book = candidate;
+      self.updates++;
+      self.latest = {
         seq: frame.seq,
         ts: frame.ts,
-        updates: state.updates + 1,
         checksum: frame.checksum === undefined ? "unavailable" : "verified",
-      });
+      };
+      // Sequenced heartbeats are accepted too, but only a level proves the subscription.
+      changed ||= frame.kind === "delta" && frame.bids.length + frame.asks.length > 0;
+      if (changed) failedChecks = 0;
+      if (self === active) publish({ ...self.latest, updates: state.updates + 1 });
     }
 
-    function replay(frame: Frame, source: "rest" | "socket") {
-      if (frame.kind !== "snapshot" || state.seq !== null) {
-        throw new BookError("gap", "Expected one initial snapshot");
-      }
+    function replay(frame: Frame) {
+      if (frame.kind !== "snapshot") throw new BookError("gap", "Expected a snapshot");
       apply(frame);
-      if (!isCurrent()) return;
-      publish({ status: { state: "replaying" } });
-      if (!isCurrent()) return;
-      for (const delta of buffered) {
-        apply(delta);
-        if (!isCurrent()) return;
-      }
-      buffered.length = 0;
-      // Covered deltas do not bridge a REST snapshot. Wait for one that spans the boundary.
-      if (source === "socket" || !awaitingFirstDelta) markLive();
+      enter("replaying");
+      awaited = "an update after the snapshot";
+      armSilence();
+      for (const delta of buffered.splice(0)) apply(delta);
+    }
+
+    // Decide once per message, because any of its frames could have failed.
+    function settle(feed: Feed, isAnswer: boolean) {
+      // An update has to connect to a REST snapshot first. An answer without one will do too:
+      // the exchange answers in order, so it has sent nothing that the snapshot lacks. The
+      // first update is still checked when it comes.
+      const isConnected = !feed.snapshot || !awaitingFirstDelta || isAnswer;
+      if (self.latest.seq !== null && isConnected) markLive(feed.ping);
+      if (changed) markChanged();
+      changed = false;
     }
 
     function receive(feed: Feed, text: unknown) {
-      if (typeof text !== "string") throw new BookError("invalid", "Expected a text frame");
-      for (const frame of feed.parse(text)) {
-        if (!isCurrent()) return;
-        if (feed.snapshot && state.seq === null) {
-          if (frame.kind !== "delta" || buffered.length >= 4096) {
-            throw new BookError("gap", "Invalid snapshot buffer");
+      if (typeof text !== "string") throw new BookError("invalid", "Expected a text message");
+      const frames = decode(text, () => feed.parse(text));
+      // Until the book is live only progress counts, however much the exchange has to say.
+      if (self.live) {
+        armSilence();
+        schedulePing(feed.ping);
+      }
+      for (const frame of frames) {
+        if (feed.snapshot && self.latest.seq === null) {
+          if (frame.kind !== "delta") {
+            throw new BookError("gap", "Expected the snapshot from its request, not the socket");
+          }
+          if (buffered.length >= 4096) {
+            throw new BookError("gap", "Too many updates before the snapshot");
           }
           buffered.push(frame);
         } else if (frame.kind === "snapshot") {
-          replay(frame, "socket");
+          replay(frame);
         } else {
-          // Dropped deltas must not refresh the data watchdog.
-          const previousVersion = state.version;
           apply(frame);
-          if (isCurrent() && state.version !== previousVersion) markLive();
         }
       }
-    }
-    return { receive, replay };
-  }
-
-  function connect() {
-    const connectionGeneration = ++generation;
-    const isCurrent = () => generation === connectionGeneration;
-    publish({ status: { state: "connecting" } });
-    if (!isCurrent()) return;
-
-    const abort = new AbortController();
-    let activeSocket: Socket | undefined;
-    let cancelWatchdog: Cancel | undefined;
-    let cancelPing: Cancel | undefined;
-    cancelConnection = () => {
-      cancelWatchdog?.();
-      cancelPing?.();
-      abort.abort();
-      activeSocket?.close();
-    };
-
-    function fail(cause: unknown) {
-      if (!isCurrent()) return;
-      const error = connectionError(cause);
-      reset({ state: error.code === "stale" ? "stale" : "error", error });
-      emit("error", error);
-      // Reset advances once. Any further change means a listener took over the lifecycle.
-      scheduleRetry(error, connectionGeneration + 1);
+      settle(feed, !frames.length);
     }
 
-    function guard(run: () => void) {
-      if (!isCurrent()) return;
-      try {
-        run();
-      } catch (error) {
-        fail(error);
+    function receiveSnapshot(feed: Feed, socket: Socket, json: unknown) {
+      const frame = decode(json, () => feed.snapshot!.parse(json));
+      // This can only happen to a check. The book has not changed since the check began, so the
+      // snapshot comes from a server that lags.
+      if (frame.seq < (active?.latest.seq ?? 0)) {
+        throw new BookError("gap", "The snapshot is older than the book");
       }
+      replay(frame);
+      settle(feed, false);
+      // A quiet market may send no update for minutes. Ask instead of waiting for one.
+      if (feed.ping && !self.live && isCurrent()) socket.send(feed.ping);
     }
 
-    function armWatchdog() {
-      cancelWatchdog?.();
-      cancelWatchdog = scheduler.after(staleMs, () =>
-        fail(new BookError("stale", "Market data timed out")),
-      );
-    }
-
-    function markLive() {
-      if (state.status.state !== "live") {
-        attempt = 0;
-        publish({ status: { state: "live" } });
-      }
-      if (isCurrent()) armWatchdog();
-    }
-
-    const frames = createFrameHandler(isCurrent, markLive);
-
-    function schedulePing(socket: Socket, text: string) {
-      if (!isCurrent()) return;
-      const delay = Math.min(15000, Math.ceil(staleMs / 2));
-      cancelPing = scheduler.after(delay, () => guard(sendPing));
-      function sendPing() {
-        socket.send(text);
-        schedulePing(socket, text);
-      }
+    function snapshotError(cause: unknown) {
+      const code = cause instanceof BookError ? cause.code : "transport";
+      // Browsers hide the answer to a failed cross-origin request.
+      const hint =
+        cause instanceof TypeError ? " (in a browser, an unknown symbol looks like this too)" : "";
+      return new BookError(code, `Snapshot request failed: ${reasonOf(cause)}${hint}`, { cause });
     }
 
     function subscribe(feed: Feed, socket: Socket) {
-      publish({ status: { state: "buffering" } });
-      if (!isCurrent()) return;
-      // send() can deliver a complete snapshot before returning.
-      publish({ status: { state: "snapshot" } });
-      if (!isCurrent()) return;
-      armWatchdog();
-      for (const text of feed.subscribe ?? []) {
-        socket.send(text);
-        if (!isCurrent()) return;
-      }
-      if (feed.ping) schedulePing(socket, feed.ping);
+      enter("buffering");
+      enter("snapshot");
+      awaited = "a snapshot";
+      armSilence();
+      for (const text of feed.subscribe ?? []) if (isCurrent()) socket.send(text);
       const rest = feed.snapshot;
-      if (rest) {
+      if (rest && isCurrent()) {
         void (transport.fetch ?? load)(rest.url, abort.signal).then(
-          (json) => guard(() => frames.replay(rest.parse(json), "rest")),
-          fail,
+          (json) => guard(() => receiveSnapshot(feed, socket, json)),
+          (cause) => fail(snapshotError(cause)),
         );
       }
     }
 
+    if (asSpare) {
+      spare = self;
+    } else {
+      generation++;
+      active = self;
+    }
+    enter("connecting");
     guard(() => {
       const feed = adapter.connect(symbol, adapterOptions);
       if (!isCurrent()) return;
@@ -363,11 +551,14 @@ export function createOrderBook<S extends string, O extends object = Record<stri
         return;
       }
       activeSocket = socket;
-      armWatchdog();
-      socket.onerror = () => fail(new BookError("transport", `${adapter.name} socket error`));
-      socket.onclose = () => fail(new BookError("transport", `${adapter.name} socket closed`));
+      armSilence();
+      socket.onerror = () => fail(new BookError("transport", "Socket failed"));
+      socket.onclose = (event) => {
+        const detail = [event?.code, event?.reason].filter(Boolean).join(" ");
+        fail(new BookError("transport", `Socket closed${detail && ` (${detail})`}`));
+      };
       socket.onopen = () => guard(() => subscribe(feed, socket));
-      socket.onmessage = ({ data: text }) => guard(() => frames.receive(feed, text));
+      socket.onmessage = ({ data }) => guard(() => receive(feed, data));
     });
   }
 
@@ -375,13 +566,15 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     on,
     off,
     subscribe: (listener) => on("update", listener),
-    getView: (viewOptions) => (state.status.state === "live" ? data : emptyBook).view(viewOptions),
+    getView: (viewOptions) =>
+      (state.status.state === "live" && active ? active.book : emptyBook).view(viewOptions),
     getSnapshot: () => state,
     start() {
       if (running) return;
       running = true;
       attempt = 0;
-      connect();
+      checkMs = staleMs;
+      connect(false);
     },
     close() {
       if (state.status.state === "closed") return;
@@ -389,4 +582,22 @@ export function createOrderBook<S extends string, O extends object = Record<stri
       reset({ state: "closed" });
     },
   };
+}
+
+/** Describe a feed of your own. Annotate the parameters of `connect`, and the allowed symbols
+ * and options follow from them.
+ * @example
+ * const custom = defineAdapter({
+ *   name: "Custom",
+ *   connect: (symbol: "BTC-USD" | "ETH-USD") => ({
+ *     url: `wss://feed.example.com/${symbol}`,
+ *     parse: (text) => [JSON.parse(text) as Frame],
+ *   }),
+ *   sequence: (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap"),
+ * });
+ */
+export function defineAdapter<S extends string, O extends object = Record<string, never>>(
+  adapter: Adapter<S, O>,
+): Adapter<S, O> {
+  return adapter;
 }

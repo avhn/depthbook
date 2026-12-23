@@ -1,12 +1,15 @@
 import { defineAdapter, type Level } from "./index.js";
-import { array, integer, invalid, levels, object, parse, string } from "./wire.js";
+import { array, integer, invalid, levels, object, parse, refused, string } from "./wire.js";
 
-/** Public OKX instrument identifier.
- * @example const symbol: OkxSymbol = 'BTC-USDT';
+/** Uppercase instrument with a hyphen. One that does not exist fails as `rejected`.
+ * @example
+ * const symbol: OkxSymbol = "BTC-USDT";
  */
 export type OkxSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
-/** Signed IEEE CRC32 over interleaved top 25 bids and asks, for legacy captures only.
- * @example okxChecksum([["3366.1","7"]],[["3366.8","9"]]);
+/** The checksum OKX sent until 2026-06-23: a signed CRC32 over the best 25 bids and asks in
+ * turn. It only helps with old recordings, because live messages now carry a fixed zero.
+ * @example
+ * const checksum = okxChecksum([["3366.1", "7"]], [["3366.8", "9"]]);
  */
 export function okxChecksum(bids: readonly Level[], asks: readonly Level[]): number {
   const fields: string[] = [];
@@ -45,8 +48,10 @@ function parseFrame(row: unknown, kind: "snapshot" | "delta") {
   };
 }
 
-/** OKX books, including empty keepalives and documented sequence resets.
- * @example createOrderBook({adapter:okx,symbol:'ETH-USDT'});
+/** OKX `books` channel, 400 levels per side. Every update names the one before it, even when
+ * OKX restarts its numbering.
+ * @example
+ * const book = createOrderBook({ adapter: okx, symbol: "ETH-USDT" });
  */
 export const okx = defineAdapter<OkxSymbol>({
   name: "OKX",
@@ -68,7 +73,10 @@ export const okx = defineAdapter<OkxSymbol>({
         if (text === "pong") return [];
         const message = parse(text);
         if (message.event === "subscribe" || message.event === "notice") return [];
-        if (message.event === "error") invalid(String(message.msg));
+        if (message.event === "error") {
+          // 60018 means that the instrument does not exist.
+          refused(`${String(message.code)} ${String(message.msg)}`, /^60018 /);
+        }
         const target = object(message.arg);
         if (target.channel !== subscription.channel || target.instId !== symbol) invalid();
         if (message.action !== "snapshot" && message.action !== "update") invalid();

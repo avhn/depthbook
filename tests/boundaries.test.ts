@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createOrderBook } from "depthbook";
 import { binance } from "depthbook/binance";
 import { createReplay } from "depthbook/testing";
-import { clock, frame, setup } from "./helper.js";
+import { adapter, clock, frame, setup } from "./helper.js";
 
 test("unbridged REST prices stay private even to synchronous replay observers", async () => {
   const replay = createReplay({ lastUpdateId: 11, bids: [["10", "1"]], asks: [] });
@@ -34,7 +34,31 @@ test("a stalled REST request cannot grow the queue without bound", () => {
   replay.open();
   for (let i = 1; i <= 4097; i++)
     replay.send({ e: "depthUpdate", s: "BTCUSDT", E: 1, U: i, u: i, b: [], a: [] });
-  expect(book.getSnapshot().status).toMatchObject({ state: "resyncing", error: { code: "gap" } });
+  expect(book.getSnapshot().status).toMatchObject({
+    state: "resyncing",
+    error: { code: "gap", message: "Binance BTCUSDT: Too many updates before the snapshot" },
+  });
+});
+
+test("a feed with a snapshot request may not send snapshots over the socket as well", () => {
+  const { book, start, send } = setup({
+    adapter: {
+      ...adapter,
+      connect: () => ({
+        ...adapter.connect("X"),
+        snapshot: { url: "test", parse: () => frame(1) },
+      }),
+    },
+  });
+  start();
+  send(frame(1));
+  expect(book.getSnapshot().status).toMatchObject({
+    error: {
+      code: "gap",
+      message: "test X: Expected the snapshot from its request, not the socket",
+    },
+  });
+  book.close();
 });
 
 test("invalid IDs and replacement snapshots fail closed", () => {
