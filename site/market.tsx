@@ -18,6 +18,7 @@ import {
   useOrderBookStatus,
 } from "depthbook/react";
 import { createMockFeed } from "depthbook/testing";
+import { GroupingSelect } from "../examples/recipes/grouping.js";
 import { snippet, type Choice } from "./snippet.js";
 import { loseUpdate, noneMissing, sources, type Source } from "./sources.js";
 
@@ -103,7 +104,7 @@ export function Demo() {
           )}
           <label>
             Grouping
-            <Grouping
+            <GroupingSelect
               key={`${name} ${symbol}`}
               book={book}
               value={grouping}
@@ -180,40 +181,6 @@ function SymbolInput({
         ))}
       </datalist>
     </>
-  );
-}
-
-/** Round price steps that fill at least five rows, as one text because a selected value has to stay
- * the same. A book with few levels reaches only a little way from its midpoint. */
-function selectSteps({ mid, bids, asks }: OrderBookView) {
-  if (mid === null) return "";
-  const reach = Math.min(mid - Number(bids.at(-1)?.price), Number(asks.at(-1)?.price) - mid);
-  const magnitude = Math.floor(Math.log10(mid)) - 4;
-  return [1, 5, 10, 50, 100]
-    .map((step) => step * 10 ** magnitude)
-    .filter((step) => step * 5 <= reach)
-    .map((step) => step.toFixed(Math.max(0, -magnitude)))
-    .join(" ");
-}
-
-function Grouping({
-  book,
-  value,
-  onChange,
-}: {
-  book: OrderBook;
-  value: string | undefined;
-  onChange: (value: string | undefined) => void;
-}) {
-  const steps = useOrderBook(book, { levels: 500 }, selectSteps);
-  // Keep the first ones, so an option does not vanish while somebody chooses.
-  const [first, setFirst] = useState("");
-  if (!first && steps) setFirst(steps);
-  return (
-    <select value={value ?? ""} onChange={(event) => onChange(event.target.value || undefined)}>
-      <option value="">None</option>
-      {first && first.split(" ").map((step) => <option key={step}>{step}</option>)}
-    </select>
   );
 }
 
@@ -310,7 +277,7 @@ export function Depth({
   useEffect(() => onRender?.());
   return (
     <div className="depth">
-      <DepthChart view={market} height={140} />
+      <DepthChart view={market} {...createLadderFormat(market)} />
       <OrderBookLadder
         view={view}
         layout={isStacked ? "stacked" : "columns"}
@@ -318,27 +285,9 @@ export function Depth({
         rowHeight={24}
         onSelectLevel={onSelectLevel}
         {...createLadderFormat(view)}
-      >
-        <Quote view={view} />
-      </OrderBookLadder>
-      {view.mid === null ? <Empty book={book} /> : !isStacked && <Quote view={view} />}
+      />
+      {view.mid === null && <Empty book={book} />}
     </div>
-  );
-}
-
-function print(price: number | null) {
-  // In plain digits, because a small number would print as 1e-7.
-  return price?.toFixed(10).replace(/\.?0+$/, "");
-}
-
-function Quote({ view }: { view: OrderBookView }) {
-  return (
-    <dl className="quote">
-      <dt>Midpoint</dt>
-      <dd>{print(view.mid)}</dd>
-      <dt>Spread</dt>
-      <dd>{print(view.spread)}</dd>
-    </dl>
   );
 }
 

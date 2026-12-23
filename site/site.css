@@ -204,39 +204,15 @@ button:disabled {
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.depth .db-ladder {
+.depth .db-ladder,
+.db-reading b,
+.db-top,
+.db-axis {
   font-family: var(--mono);
 }
-.db-header {
+.db-header,
+.db-middle {
   font-family: system-ui, sans-serif;
-}
-.quote {
-  position: absolute;
-  inset: 12px 0 auto;
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  gap: 0 10px;
-  justify-content: center;
-  align-items: baseline;
-  font-size: 13px;
-  line-height: 20px;
-}
-.db-middle .quote {
-  position: static;
-  display: flex;
-  height: 20px;
-  font-family: system-ui, sans-serif;
-}
-.db-middle dd {
-  margin-right: 14px;
-  color: var(--ink);
-}
-.quote dt {
-  color: var(--muted);
-  text-align: right;
-}
-.quote dd {
-  font-family: var(--mono);
 }
 .selected {
   display: block;
@@ -247,7 +223,7 @@ button:disabled {
 }
 .empty {
   position: absolute;
-  inset: 160px 0 0;
+  inset: 200px 0 0;
   display: grid;
   place-items: center;
   font-size: 15px;

@@ -53,7 +53,11 @@ function fixed(value: string | number, digits: number) {
 
 /** A number in plain digits. JavaScript would print a small one as 1e-7. @internal */
 export function plain(value: number) {
-  return value.toLocaleString("en", { maximumFractionDigits: 20, useGrouping: false });
+  const text = String(value);
+  // This takes hundreds of times as long, so only for those that need it.
+  return text.includes("e")
+    ? value.toLocaleString("en", { maximumFractionDigits: 20, useGrouping: false })
+    : text;
 }
 
 /** Print every row with the same number of decimals, so that the columns line up. Name the

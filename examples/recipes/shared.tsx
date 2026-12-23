@@ -25,7 +25,7 @@ function Status({ book }: { book: OrderBook }) {
 }
 
 function Depth({ book }: { book: OrderBook }) {
-  return <DepthChart view={useOrderBook(book, { levels: 100 })} />;
+  return <DepthChart view={useOrderBook(book, { levels: 500 })} />;
 }
 
 function Ladder({ book }: { book: OrderBook }) {

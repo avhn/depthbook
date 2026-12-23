@@ -22,6 +22,7 @@ import {
 import { hasEqualValues, isEqual } from "./equal.js";
 import type { LadderFormat } from "./format.js";
 import { getRowProps, rows, type LadderRow, type RowProps } from "./ladder.js";
+export { DepthChart, type DepthChartLabels, type DepthChartProps } from "./chart.js";
 export { createLadderFormat, type LadderFormat, type LadderDecimals } from "./format.js";
 export {
   OrderBookLadder,
@@ -266,103 +267,6 @@ export function useOrderBookLadder<S extends string, O extends object>(
   }, [view, formatPrice, formatSize]);
 }
 
-/** Props of `DepthChart`.
- * @example
- * const props: DepthChartProps = { view, height: 200 };
- */
-export interface DepthChartProps {
-  /** What to draw, from `useOrderBook` or `getView`. More levels show more of the market. */
-  readonly view: OrderBookView;
-  /** Height in CSS pixels, 180 by default. The width follows the container. */
-  readonly height?: number | undefined;
-}
-
-function draw(canvas: HTMLCanvasElement, view: OrderBookView, height: number) {
-  const context = canvas.getContext("2d");
-  if (!context) return;
-  const width = canvas.clientWidth || 300;
-  const pixelRatio = window.devicePixelRatio || 1;
-  const pixelWidth = Math.round(width * pixelRatio);
-  const pixelHeight = Math.round(height * pixelRatio);
-  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.clearRect(0, 0, width, height);
-
-  const mid = view.mid;
-  if (mid === null || !view.maxTotal) return;
-  const priceRadius =
-    Math.max(
-      Math.abs(mid - Number(view.bids.at(-1)?.price)),
-      Math.abs(Number(view.asks.at(-1)?.price) - mid),
-    ) || 1;
-  const style = getComputedStyle(canvas);
-  for (const side of ["bid", "ask"] as const) {
-    const isBid = side === "bid";
-    const fallbackColor = isBid ? "#007858" : "#bd3549";
-    const color = style.getPropertyValue(`--db-${side}`).trim() || fallbackColor;
-    context.beginPath();
-    context.moveTo(width / 2, height);
-    let totalY = height;
-    for (const row of isBid ? view.bids : view.asks) {
-      const priceX = width / 2 + (((Number(row.price) - mid) / priceRadius) * width) / 2;
-      context.lineTo(priceX, totalY);
-      totalY = height - ((height - 4) * row.total) / view.maxTotal;
-      context.lineTo(priceX, totalY);
-    }
-    const edge = isBid ? 0 : width;
-    context.lineTo(edge, totalY);
-    context.strokeStyle = color;
-    context.lineWidth = 1.5;
-    context.stroke();
-    context.lineTo(edge, height);
-    context.closePath();
-    context.fillStyle = color;
-    context.globalAlpha = 0.12;
-    context.fill();
-    context.globalAlpha = 1;
-  }
-}
-
-/** Cumulative size against price, with the midpoint in the middle. Screen readers get a summary
- * as text.
- * @example
- * return <DepthChart view={view} />;
- */
-export function DepthChart({ view, height = 180 }: DepthChartProps): ReactElement {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const latest = useRef({ view, height });
-  useEffect(() => {
-    latest.current = { view, height };
-    if (ref.current) draw(ref.current, view, height);
-  }, [view, height]);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const render = () => draw(canvas, latest.current.view, latest.current.height);
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(render) : null;
-    observer?.observe(canvas);
-    window.addEventListener("resize", render);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("resize", render);
-    };
-  }, []);
-  const summary =
-    `Market depth: ${view.bids.length} bids totaling ${view.bids.at(-1)?.total ?? 0}, ` +
-    `${view.asks.length} asks totaling ${view.asks.at(-1)?.total ?? 0}. ` +
-    `Mid ${view.mid ?? "unavailable"}.`;
-  return (
-    <canvas
-      ref={ref}
-      role="img"
-      aria-label={summary}
-      style={{ width: "100%", height, display: "block" }}
-    >
-      {summary}
-    </canvas>
-  );
-}
 /** Props of `SyncStatusBadge`.
  * @example
  * const props: SyncStatusBadgeProps = { status: book.getSnapshot().status };

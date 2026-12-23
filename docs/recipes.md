@@ -121,7 +121,7 @@ function Status({ book }: { book: OrderBook }) {
 }
 
 function Depth({ book }: { book: OrderBook }) {
-  return <DepthChart view={useOrderBook(book, { levels: 100 })} />;
+  return <DepthChart view={useOrderBook(book, { levels: 500 })} />;
 }
 
 function Ladder({ book }: { book: OrderBook }) {
@@ -245,6 +245,44 @@ function Prices({ book, onSelect }: { book: OrderBook; onSelect: (price: string)
 ```
 
 `side` says where the level was found: an `ask` is a price at which somebody sells. With `grouping`, the price is the edge of its group, so a bid is rounded down and an ask up.
+
+## Choose the grouping
+
+A step of 0.5 suits BTC and hides every price of a coin that costs 0.00001. `groupingSteps` looks at a market and returns the steps that fit its prices.
+
+[examples/recipes/grouping.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/grouping.tsx)
+
+```tsx
+import { useState } from "react";
+import { groupingSteps, type OrderBook } from "depthbook";
+import { useOrderBook } from "depthbook/react";
+
+/** A menu of price steps for the market of this book. Another market needs another `key`. */
+export function GroupingSelect({
+  book,
+  value,
+  onChange,
+}: {
+  book: OrderBook;
+  value: string | undefined;
+  onChange: (grouping: string | undefined) => void;
+}) {
+  const latest = useOrderBook(book, { levels: 500 }, groupingSteps);
+  // Keep the first ones, so an option does not vanish while somebody chooses.
+  const [steps, setSteps] = useState(latest);
+  if (!steps.length && latest.length) setSteps(latest);
+  return (
+    <select value={value ?? ""} onChange={(event) => onChange(event.target.value || undefined)}>
+      <option value="">None</option>
+      {steps.map((step) => (
+        <option key={step}>{step}</option>
+      ))}
+    </select>
+  );
+}
+```
+
+The menu belongs next to a ladder with `useOrderBook(book, { levels: 20, grouping })`. Reset `grouping` when somebody changes the market.
 
 ## Render only when one value changes
 

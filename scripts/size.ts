@@ -3,7 +3,7 @@
 import { resolve } from "node:path";
 
 const budgets = {
-  index: 6700,
+  index: 6900,
   createOrderBook: 6100,
   binance: 1600,
   okx: 1900,
@@ -11,7 +11,7 @@ const budgets = {
   kraken: 1900,
   bybit: 1600,
   testing: 2200,
-  react: 10200,
+  react: 11600,
 };
 type Entry = keyof typeof budgets;
 

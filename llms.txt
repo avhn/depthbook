@@ -155,6 +155,8 @@ function Ladder({ book }: { book: OrderBook }) {
 - `createLadderFormat(view)` returns `formatPrice` and `formatSize`, which give every row the same number of decimals. Spread them on `OrderBookLadder` or pass them to `useOrderBookLadder`.
 - `<OrderBookLadder view layout="stacked" />` puts the asks above the bids. `children` replace the spread between them. The default is `layout="columns"`.
 - `onSelectLevel={({ side, price, size, total }) => ...}` makes the rows selectable. `side` is the side of the book, so `ask` is a price at which somebody sells. `price` is the text of the view, not of `formatPrice`, and with `grouping` it is the edge of the group.
+- `<DepthChart view={useOrderBook(book, { levels: 500 })} />` draws the total size between the midpoint and each price, and shows the numbers under a pointer or after an arrow key. The default of 20 levels covers only a tiny price range. `range={0.01}` is one percent to each side. It takes the same `formatPrice`, `formatSize`, `labels`, `className` and `style` as the ladder.
+- `groupingSteps(view)` from `depthbook` returns steps for `grouping` that suit the market, as text, finest first. It works as a selector: `useOrderBook(book, { levels: 500 }, groupingSteps)`. Do not invent steps, because 0.5 means nothing on a coin that costs 0.00001.
 - `labels={{ bids: "Geld", asks: "Brief", ... }}` replaces words, `className` and `style` go to the outer element, and `style` also takes variables such as `"--db-bid"`. There is no theme prop: the colors follow the `color-scheme` of the page.
 - For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
 
@@ -181,7 +183,7 @@ function Ladder({ book }: { book: OrderBook }) {
 The same files are in the npm package, next to this one in `docs/`.
 
 - [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md): every export with its type
-- [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
+- [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, grouping, Next.js, tests, servers
 - [Architecture](https://github.com/avhn/depthbook/blob/main/docs/architecture.md): sequence rules per exchange, precision, limits
 - [Usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md): supported runtimes, versions, exchange terms
 - [What a book costs](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md): processor time and memory

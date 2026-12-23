@@ -1,16 +1,20 @@
 /* CanvasText is black or white, whatever the color-scheme of the page asks for. */
-.db-ladder {
+.db-ladder,
+.db-chart {
   --db-bid-color: var(--db-bid, color-mix(in srgb, #00a77a 70%, CanvasText));
   --db-ask-color: var(--db-ask, color-mix(in srgb, #ff4a65 70%, CanvasText));
   --db-focus-color: var(--db-focus, color-mix(in srgb, #5188ff 64%, CanvasText));
+  --db-muted-color: var(--db-muted, color-mix(in srgb, #72859e 73%, CanvasText));
   box-sizing: border-box;
-  display: grid;
   width: 100%;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--db-font-size, 0.875rem);
+}
+.db-ladder {
+  display: grid;
   /* Side by side where both fit, below each other where they do not. */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: 0.75rem 1.5rem;
-  font-variant-numeric: tabular-nums;
-  font-size: var(--db-font-size, 0.875rem);
 }
 .db-ladder[data-layout="stacked"] {
   grid-template-columns: minmax(0, 1fr);
@@ -37,7 +41,7 @@
   text-align: right;
 }
 .db-header {
-  color: var(--db-muted, color-mix(in srgb, #72859e 73%, CanvasText));
+  color: var(--db-muted-color);
   padding-block: 0.65rem;
   border-block-end: 1px solid var(--db-line, color-mix(in srgb, CanvasText 12%, transparent));
 }
@@ -71,7 +75,7 @@
 }
 .db-middle {
   padding: 0.5rem 0.25rem;
-  color: var(--db-muted, color-mix(in srgb, #72859e 73%, CanvasText));
+  color: var(--db-muted-color);
 }
 .db-row[role="option"] {
   cursor: pointer;
@@ -84,6 +88,35 @@
 .db-levels:focus-visible .db-row[aria-selected="true"] {
   outline: 2px solid var(--db-focus-color);
   outline-offset: -2px;
+}
+.db-chart [data-side="bid"] {
+  color: var(--db-bid-color);
+}
+.db-chart [data-side="ask"] {
+  color: var(--db-ask-color);
+}
+.db-reading b {
+  font-weight: 600;
+}
+.db-word,
+.db-top,
+.db-axis {
+  color: var(--db-muted-color);
+}
+.db-plot {
+  border-block-end: 1px solid var(--db-line, color-mix(in srgb, CanvasText 12%, transparent));
+}
+.db-cursor {
+  border-color: var(--db-muted-color);
+}
+.db-cursor::before {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -4px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .db-status {
   font-size: 0.82rem;

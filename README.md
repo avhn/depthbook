@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 6.6 kB gzip" src="https://img.shields.io/badge/core-6.6%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 6.8 kB gzip" src="https://img.shields.io/badge/core-6.8%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -181,7 +181,7 @@ When the page cannot keep up, the simulated market slows down. A real one would 
 
 The hooks need no DOM, so they work in React Native too. `useOrderBook` and `useOrderBookLadder` also take options in place of the book, and then each call opens a connection of its own.
 
-`OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The chart describes itself in text for screen readers. The ladder shows bids and asks side by side, or stacked with the best prices in the middle, and mounts only the rows you can see and a few around them:
+`OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The ladder shows bids and asks side by side, or stacked with the best prices in the middle, and mounts only the rows you can see and a few around them:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/ladder-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/ladder.png" width="480" alt="A stacked ladder: seven asks in red, the spread, and seven bids in green, each with price, size and total. The bid under the pointer is highlighted."></picture>
 
@@ -195,11 +195,23 @@ The hooks need no DOM, so they work in React Native too. `useOrderBook` and `use
 
 With `onSelectLevel`, people can select a row with a mouse, a finger or the keyboard. Prices keep moving meanwhile, so you get the level that was under the pointer when the press began, not the one that has taken its place. [This recipe](docs/recipes.md#select-a-price) fills in a form with it.
 
-The colors of the ladder follow the `color-scheme` of your page. [CSS variables](docs/api.md#depthbookreact) change them, also those of the chart, and `labels` changes the words.
+The chart shows the total size between the midpoint and each price:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/chart-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/chart.png" width="480" alt="A depth chart: bids in green fall towards the midpoint, asks in red rise behind it. A dot marks the price under the pointer. The line above says its price, the total up to there and the distance from the midpoint in percent."></picture>
+
+```tsx
+<DepthChart view={useOrderBook(book, { levels: 500 })} />
+```
+
+Point at a price to read it, touch it or use the arrow keys. Ask for a few hundred levels: in December 2026, 20 levels of BTC reached less than 0.02 percent to each side, and 500 levels 0.2 to 2.6 percent, depending on the exchange. `range={0.001}` shows 0.1 percent to each side.
+
+`groupingSteps(view)` finds steps for `grouping` that suit a market, for a menu like the one in [this recipe](docs/recipes.md#choose-the-grouping).
+
+The colors follow the `color-scheme` of your page. [CSS variables](docs/api.md#depthbookreact) change them, and `labels` changes the words.
 
 ## Testing without a network
 
-`createMockFeed()` from `depthbook/testing` simulates a market and drops an update when you call `injectGap()`. `createReplay()` plays back recorded messages, one at a time. Both run the real engine, so your tests see the same states and errors as production. See [testing](docs/recipes.md#test-without-a-network).
+`createMockFeed()` from `depthbook/testing` simulates a market. Pass its `options` where you would name an exchange, for example to `useOrderBookConnection`, and call `injectGap()` to lose an update. `createReplay()` plays back recorded messages, one at a time. Both run the real engine, so your tests see the same states and errors as production. See [testing](docs/recipes.md#test-without-a-network).
 
 ## Size
 
@@ -207,9 +219,9 @@ Minified and gzipped, without React:
 
 | Import                                |          Size |
 | ------------------------------------- | ------------: |
-| `depthbook`                           |        6.6 kB |
+| `depthbook`                           |        6.8 kB |
 | One exchange                          | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core |       10.1 kB |
+| `depthbook/react`, including the core |       11.5 kB |
 | `depthbook/testing`                   |        1.1 kB |
 
 With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.

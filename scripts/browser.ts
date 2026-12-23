@@ -1,6 +1,9 @@
 // Open the built demo page in Chrome: `bun run site:test`. With --live it uses the real exchanges
 // instead of a network that is cut off.
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+import { DepthChart, type DepthChartProps } from "depthbook/react";
 import { serveSite } from "./serve.js";
 import { rendersMatch, type StressSample } from "./stress.js";
 
@@ -42,8 +45,9 @@ function cells(page: Page) {
 }
 
 /** Lose an update, then watch the prices go and come back. */
-async function recover(page: Page) {
-  await page.getByRole("button", { name: "Drop an update" }).click();
+async function recover(page: Page, keepsFocus = false) {
+  const button = page.getByRole("button", { name: "Drop an update" });
+  await (keepsFocus ? button.dispatchEvent("click") : button.click());
   await status(page, /does not follow \d+\.$|Checksum mismatch after update \d+\.$/).waitFor();
   // The status is there at once, and the rows are gone before the browser paints it.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
@@ -76,10 +80,6 @@ async function checkMarket(page: Page) {
 async function checkLayout(page: Page) {
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 850 });
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector("canvas")!;
-      return canvas.width === Math.round(canvas.clientWidth * devicePixelRatio);
-    });
     const needed = await page.evaluate(() => document.documentElement.scrollWidth);
     check(needed <= width, `The page needs ${needed} px in a window of ${width} px`);
     const code = page.locator("pre").last();
@@ -254,6 +254,134 @@ async function checkLadder(browser: Browser) {
   await page.close();
 }
 
+/** Read the chart with a mouse, a finger and the keyboard while the market moves. */
+async function checkChart(browser: Browser) {
+  const viewport = { width: 390, height: 1100 };
+  const page = await openPage(browser, { viewport, hasTouch: true, reducedMotion: "reduce" });
+  await page.goto(site.url);
+  await status(page, /^In sync/).waitFor();
+  const chart = page.locator(".db-chart").first();
+  await chart.scrollIntoViewIfNeeded();
+  const facts = () => chart.locator(".db-reading b").allInnerTexts();
+  const box = (await chart.locator("svg").boundingBox())!;
+  const at = (share: number) => [box.x + box.width * share, box.y + box.height / 2] as const;
+  // All at once, because the market goes on between two questions.
+  const read = () =>
+    chart.evaluate((element) => {
+      const numbers = (selector: string) =>
+        Array.from(element.querySelectorAll(selector), (item) => parseFloat(item.textContent));
+      const [low, , high] = numbers(".db-axis > span");
+      const [price, , distance] = numbers(".db-reading b");
+      const cursor = element.querySelector(".db-cursor")!.getBoundingClientRect().x;
+      return { low: low!, high: high!, price: price!, distance: distance!, cursor };
+    });
+
+  for (const [place, sign] of [
+    [0.25, -1],
+    [0.75, 1],
+  ] as const) {
+    await page.mouse.move(...at(place));
+    const { low, high, price, distance, cursor } = await read();
+    const where = `At ${place} of ${low} to ${high}`;
+    check(Math.abs(price - low - (high - low) * place) < 2, `${where}, the chart reads ${price}`);
+    check(Math.sign(distance) === sign, `${where}, it says ${distance}`);
+    check(Math.abs(cursor - at(place)[0]) < 2, `${where}, the cursor is at ${cursor} px`);
+  }
+  await page.mouse.move(0, 0);
+  check((await facts()).length === 2, "The chart is still read after the pointer has left");
+
+  await page.touchscreen.tap(...at(0.25));
+  check((await facts()).length === 3, "A tap does not read the chart");
+  const slider = chart.getByRole("slider", { name: "Market depth" });
+  const said = () => slider.getAttribute("aria-valuetext");
+  await slider.press("End");
+  const last = await said();
+  check(last?.startsWith("Price 47"), `After the End key, a screen reader says ${last}`);
+  await slider.press("ArrowLeft");
+  check((await said()) !== last, "An arrow key does not move the reading");
+  const plot = await chart.locator(".db-plot").elementHandle();
+  await page.evaluate((element) => {
+    const sizes = new Set<number>();
+    new ResizeObserver(([entry]) => {
+      sizes.add(entry!.contentRect.height);
+      document.body.dataset.heights = [...sizes].join(" ");
+    }).observe(element);
+  }, plot);
+  await recover(page, true);
+  const heights = await page.evaluate(() => document.body.dataset.heights);
+  check(
+    heights && !heights.includes(" "),
+    `Without prices, the height of the plot changes: ${heights}`,
+  );
+  const back = await said();
+  check(back?.startsWith("Price 47"), `With the prices back, a screen reader says ${back}`);
+  check((await facts()).length === 3, "The chart has forgotten where somebody was reading");
+  await page.close();
+}
+
+/** Put the chart where there is little room, with the stylesheet and without it. */
+async function checkRoom(browser: Browser) {
+  const page = await openPage(browser);
+  const level = (price: string) => [{ price, size: "1", total: 98123456.12 }];
+  const view = {
+    bids: level("0.00001034"),
+    asks: level("0.00001434"),
+    mid: 0.00001234,
+    spread: 0.000004,
+    maxTotal: 98123456.12,
+    imbalance: 0,
+  };
+  const draw = (props: Partial<DepthChartProps>) =>
+    renderToString(createElement(DepthChart, { view, ...props }));
+  const small = draw({ height: 40 });
+  const places = ["inline-block", "inline-flex", "table-cell"].map(
+    (display) => `<div><div style="display: ${display}">${small}</div></div>`,
+  );
+  const widths = Array.from({ length: 21 }, (_, index) => 200 + 20 * index);
+  const charts = widths.map((width) => `<div style="width: ${width}px">${draw({})}</div>`);
+  const styles = await Bun.file("src/assets/styles.css").text();
+  for (const style of ["", styles]) {
+    const kind = style ? "With" : "Without";
+    await page.setContent(`<style>${style}</style>${places.join("")}${charts.join("")}`);
+    const pictures = await page
+      .locator("svg")
+      .evaluateAll((all) => all.map((picture) => picture.getBoundingClientRect().width));
+    const least = Math.min(...pictures);
+    check(least >= 80, `${kind} the stylesheet, a chart is ${least} px wide`);
+
+    // A number is there as a whole or not at all, and never touches the next one.
+    const lines = await page.locator(".db-reading, .db-axis").evaluateAll((all) =>
+      all.map((line) => {
+        const box = line.getBoundingClientRect();
+        const items = [...line.querySelectorAll("*")]
+          .filter((item) => item.textContent && !item.querySelector("span"))
+          .map((item) => ({ text: item.textContent, box: item.getBoundingClientRect() }))
+          .filter((item) => item.box.top < box.bottom - 1);
+        return {
+          width: box.width,
+          shown: items.map(({ text }) => text).join(" "),
+          isClean: items.every(
+            (item, index) =>
+              item.box.left >= box.left - 1 &&
+              item.box.right <= box.right + 1 &&
+              (!index || item.box.left > items[index - 1]!.box.right),
+          ),
+        };
+      }),
+    );
+    for (const { width, shown, isClean } of lines) {
+      check(isClean, `${kind} the stylesheet, ${width} px are not enough for ${shown}`);
+    }
+    const axes = new Set(lines.filter((_, index) => index % 2).map(({ shown }) => shown));
+    const expected = "0.00001030 0.00001438, 0.00001030 0.00001234 0.00001438";
+    check(
+      [...axes].join(", ") === expected,
+      `With more and more room, an axis reads ${[...axes].join(", ")}`,
+    );
+  }
+  await page.close();
+}
+
 async function checkRefusal(page: Page) {
   await page.getByLabel("Exchange").selectOption("OKX");
   const symbol = page.getByLabel("Symbol");
@@ -332,6 +460,8 @@ try {
           .then(() => checkLayout(page))
           .then(() => checkRefusal(page)),
         checkLadder(browser),
+        checkChart(browser),
+        checkRoom(browser),
         checkVisitor(browser, "no-preference"),
         checkVisitor(browser, "reduce"),
       ]);

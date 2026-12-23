@@ -8,7 +8,7 @@ const introduction = `# API reference
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.`;
 
 const sections = [
-  { path: "depthbook", files: ["connection.ts", "read.ts", "types.ts"] },
+  { path: "depthbook", files: ["connection.ts", "read.ts", "steps.ts", "types.ts"] },
   { path: "depthbook/binance", files: ["binance.ts"] },
   { path: "depthbook/okx", files: ["okx.ts"] },
   { path: "depthbook/coinbase", files: ["coinbase.ts"] },
@@ -16,14 +16,14 @@ const sections = [
   { path: "depthbook/bybit", files: ["bybit.ts"] },
   {
     path: "depthbook/react",
-    files: ["react.tsx", "ladder.tsx", "format.ts"],
-    text: `The components work without a stylesheet. \`import "depthbook/react/styles.css"\` adds columns, depth bars and colors. Those of the ladder and the badge follow the \`color-scheme\` of the page. Set these variables on any element around them, or in the \`style\` of a ladder:
+    files: ["react.tsx", "ladder.tsx", "chart.tsx", "format.ts"],
+    text: `The components work without a stylesheet. \`import "depthbook/react/styles.css"\` adds columns, depth bars and colors, which follow the \`color-scheme\` of the page. Set these variables on any element around the components, or in the \`style\` of a ladder or a chart:
 
-- \`--db-bid\` and \`--db-ask\`: the color of each side, in the ladder and in the chart
+- \`--db-bid\` and \`--db-ask\`: the color of each side
 - \`--db-bar-opacity\`: strength of the depth bars
-- \`--db-font-size\`: text size of the ladder
-- \`--db-muted\` and \`--db-line\`: column titles and the line under them
-- \`--db-focus\`: outline of the side that has keyboard focus`,
+- \`--db-font-size\`: text size of the ladder and the chart
+- \`--db-muted\` and \`--db-line\`: titles and the axis of the chart, and the lines next to them
+- \`--db-focus\`: outline of what has keyboard focus`,
   },
   { path: "depthbook/testing", files: ["testing.ts"] },
 ];

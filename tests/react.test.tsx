@@ -121,43 +121,6 @@ test("server rendering is inert for owned options, chart and badge include text 
       <SyncStatusBadge status={book.getSnapshot().status} />
     </>,
   );
-  expect(output).toContain("1 bids totaling 1");
+  expect(output).toContain("Market depth: Bids 1, Asks 1, Midpoint ");
   expect(output).toContain("live");
-});
-test("chart repaints on resize, scales for pixel density and removes its window listener", () => {
-  const { book, start, send } = setup();
-  start();
-  send(frame(1));
-  const proto = HTMLCanvasElement.prototype,
-    original = Object.getOwnPropertyDescriptor(proto, "getContext");
-  let draws = 0;
-  const noop = () => {};
-  Object.defineProperty(proto, "getContext", {
-    configurable: true,
-    value: () => ({
-      setTransform() {
-        draws++;
-      },
-      clearRect: noop,
-      beginPath: noop,
-      lineTo: noop,
-      moveTo: noop,
-      stroke: noop,
-      closePath: noop,
-      fill: noop,
-    }),
-  });
-  try {
-    const root = render(<DepthChart view={book.getView()} height={120} />);
-    const canvas = root.getByRole("img");
-    expect(canvas.getAttribute("height")).toBe(String(120 * window.devicePixelRatio));
-    window.dispatchEvent(new Event("resize"));
-    expect(draws).toBe(2);
-    root.unmount();
-    window.dispatchEvent(new Event("resize"));
-    expect(draws).toBe(2);
-  } finally {
-    if (original) Object.defineProperty(proto, "getContext", original);
-    else Reflect.deleteProperty(proto, "getContext");
-  }
 });

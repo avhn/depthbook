@@ -2,13 +2,13 @@
 
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.
 
-- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
+- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`groupingSteps`](#groupingsteps), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
 - `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
 - `depthbook/okx`: [`okx`](#okx), [`okxChecksum`](#okxchecksum), [`OkxSymbol`](#okxsymbol)
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
 - `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
 - `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
-- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`LadderProps`](#ladderprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
+- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartLabels`](#depthchartlabels), [`DepthChartProps`](#depthchartprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
 - `depthbook/testing`: [`createReplay`](#createreplay), [`Replay`](#replay), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed)
 
 ## `depthbook`
@@ -99,6 +99,23 @@ for await (const { error, bids, asks } of streamOrderBook(market, { levels: 1 })
   if (error) console.warn(error.message);
   else console.log(bids[0]?.price, asks[0]?.price);
 }
+```
+
+### `groupingSteps`
+
+Steps for `grouping` that suit a market: 1 and 5 times powers of ten, coarser than the last decimal of its prices, and with room for six groups per side. There are at most five, the finest first.
+
+Pass a view with a few hundred levels and without grouping, because the default of 20 is often too few for any step. The steps change when the market moves, and there are none without prices. For a menu, keep the first ones that are not empty, or a choice can vanish while somebody makes it.
+
+```ts
+function groupingSteps(props: OrderBookView): readonly string[];
+```
+
+Example:
+
+```ts
+const steps = groupingSteps(book.getView({ levels: 500 })); // ["0.5", "1", "5"]
+const view = book.getView({ grouping: steps[0] });
 ```
 
 ### `ReadOptions`
@@ -985,13 +1002,13 @@ const options: BybitOptions = { depth: 200 };
 
 ## `depthbook/react`
 
-The components work without a stylesheet. `import "depthbook/react/styles.css"` adds columns, depth bars and colors. Those of the ladder and the badge follow the `color-scheme` of the page. Set these variables on any element around them, or in the `style` of a ladder:
+The components work without a stylesheet. `import "depthbook/react/styles.css"` adds columns, depth bars and colors, which follow the `color-scheme` of the page. Set these variables on any element around the components, or in the `style` of a ladder or a chart:
 
-- `--db-bid` and `--db-ask`: the color of each side, in the ladder and in the chart
+- `--db-bid` and `--db-ask`: the color of each side
 - `--db-bar-opacity`: strength of the depth bars
-- `--db-font-size`: text size of the ladder
-- `--db-muted` and `--db-line`: column titles and the line under them
-- `--db-focus`: outline of the side that has keyboard focus
+- `--db-font-size`: text size of the ladder and the chart
+- `--db-muted` and `--db-line`: titles and the axis of the chart, and the lines next to them
+- `--db-focus`: outline of what has keyboard focus
 
 ### `useOrderBookConnection`
 
@@ -1144,39 +1161,6 @@ Example:
 
 ```ts
 const { bids, asks, view }: LadderModel = useOrderBookLadder(book);
-```
-
-### `DepthChart`
-
-Cumulative size against price, with the midpoint in the middle. Screen readers get a summary as text.
-
-```ts
-function DepthChart(props: DepthChartProps): ReactElement;
-```
-
-Example:
-
-```tsx
-return <DepthChart view={view} />;
-```
-
-### `DepthChartProps`
-
-Props of `DepthChart`.
-
-```ts
-interface DepthChartProps {
-  /** What to draw, from `useOrderBook` or `getView`. More levels show more of the market. */
-  readonly view: OrderBookView;
-  /** Height in CSS pixels, 180 by default. The width follows the container. */
-  readonly height?: number;
-}
-```
-
-Example:
-
-```ts
-const props: DepthChartProps = { view, height: 200 };
 ```
 
 ### `SyncStatusBadge`
@@ -1383,6 +1367,94 @@ Example:
 
 ```ts
 const props: LadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
+```
+
+### `DepthChart`
+
+The total size between the midpoint and each price, with the midpoint in the middle.
+
+Point at a price to read it: the last level up to there, the total, and the distance from the midpoint. A click, a tap or the arrow keys choose a place that stays until something else gets the focus. The numbers follow the market, and are gone while the book has no prices. Screen readers get a summary, and the level after a key.
+
+```ts
+function DepthChart(props: DepthChartProps): ReactElement;
+```
+
+Example:
+
+```tsx
+const view = useOrderBook(book, { levels: 500 });
+return <DepthChart view={view} {...createLadderFormat(view)} />;
+```
+
+### `DepthChartLabels`
+
+The words in a chart. Where a ladder has the same word, it has the same name, so one object can serve both.
+
+```ts
+interface DepthChartLabels {
+  /** What the chart is, for screen readers. */
+  readonly chart: string;
+  /** Name of the bids, for screen readers. */
+  readonly bids: string;
+  /** Name of the asks, for screen readers. */
+  readonly asks: string;
+  /** What stands before the price under the pointer. */
+  readonly price: string;
+  /** What stands before the cumulative size at that price. */
+  readonly total: string;
+  /** What stands before the midpoint. */
+  readonly mid: string;
+  /** What stands before the spread. */
+  readonly spread: string;
+  /** What stands before the largest total, which is at the top of the chart. */
+  readonly max: string;
+}
+```
+
+Example:
+
+```ts
+const german: DepthChartLabels = {
+  chart: "Markttiefe",
+  bids: "Geld",
+  asks: "Brief",
+  price: "Preis",
+  total: "Summe",
+  mid: "Mitte",
+  spread: "Spanne",
+  max: "Max.",
+};
+```
+
+### `DepthChartProps`
+
+Props of `DepthChart`.
+
+```ts
+interface DepthChartProps extends LadderFormat {
+  /** What to draw, from `useOrderBook` or `getView`. The default of 20 levels is a very small
+   * part of most markets, so ask for a few hundred. */
+  readonly view: OrderBookView;
+  /** Height in CSS pixels with everything in it, 180 by default. Below 120 there is only the
+   * curve, for a small picture in a list. The width follows the container. */
+  readonly height?: number;
+  /** How far the chart goes on each side, as a share of the midpoint: 0.01 is one percent. By
+   * default it goes as far as the side of the view that ends first. If the view ends before the
+   * range does, the curve ends there too. */
+  readonly range?: number;
+  /** Words to use instead of the English ones. */
+  readonly labels?: Partial<DepthChartLabels>;
+  /** Another class for the outer element, next to `db-chart`. */
+  readonly className?: string;
+  /** Styles for the outer element. */
+  readonly style?: BookStyle;
+}
+```
+
+Example:
+
+```ts
+const props: DepthChartProps = { view, height: 200, range: 0.01 };
 ```
 
 ### `createLadderFormat`

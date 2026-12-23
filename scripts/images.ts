@@ -1,5 +1,5 @@
 // Draw the pictures again, in Chrome: `bun run site:build && bun scripts/images.ts`. They are the
-// link preview of the demo, and the two books and the ladder in the README.
+// link preview of the demo, and the two books, the ladder and the chart in the README.
 import { chromium, type Browser } from "playwright-core";
 import { serveSite } from "./serve.js";
 
@@ -66,17 +66,25 @@ async function drawBooks(browser: Browser, url: string, colorScheme: "light" | "
   });
 }
 
-/** A stacked ladder with the pointer on one of its prices. */
-async function drawLadder(browser: Browser, url: string, colorScheme: "light" | "dark") {
+/** A stacked ladder and a chart, each with the pointer on one of its prices. */
+async function drawParts(browser: Browser, url: string, colorScheme: "light" | "dark") {
   const page = await browser.newPage({ colorScheme, deviceScaleFactor: 2 });
   await page.goto(url);
   await page.addStyleTag({
-    content: `.demo { grid-template-columns: 432px } canvas { display: none }
-      .db-ladder { padding: 4px 24px 20px; box-sizing: content-box; background: var(--paper) }`,
+    content: `.demo { grid-template-columns: 432px }
+      .db-ladder, .db-chart { box-sizing: content-box; background: var(--paper) }
+      .db-ladder { padding: 4px 24px 20px }
+      .db-chart { padding: 16px 24px }`,
   });
+  const suffix = colorScheme === "dark" ? "-dark" : "";
+  const chart = page.locator(".db-chart").first();
+  await page
+    .locator(".db-plot")
+    .first()
+    .hover({ position: { x: 330, y: 70 } });
+  await chart.screenshot({ path: `${root}/.github/assets/chart${suffix}.png` });
   await page.getByLabel("Layout").selectOption("Stacked");
   await page.locator(".db-row[data-side=bid]").nth(2).hover();
-  const suffix = colorScheme === "dark" ? "-dark" : "";
   await page
     .locator(".db-ladder")
     .first()
@@ -92,8 +100,8 @@ try {
     drawPreview(browser),
     drawBooks(browser, site.url, "light"),
     drawBooks(browser, site.url, "dark"),
-    drawLadder(browser, site.url, "light"),
-    drawLadder(browser, site.url, "dark"),
+    drawParts(browser, site.url, "light"),
+    drawParts(browser, site.url, "dark"),
   ]);
 } finally {
   await browser.close();
