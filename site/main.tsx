@@ -402,12 +402,7 @@ function App() {
     <>
       <header>
         <div className="wrap nav">
-          <div className="wordmark">
-            <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="currentColor" d="M1 3h22v4H1zM1 10h16v4H1zM1 17h10v4H1z" />
-            </svg>
-            depthbook
-          </div>
+          <div className="wordmark">depthbook</div>
           <nav>
             <a href={`${repo}/blob/main/docs/api.md`}>API docs</a>
             <a href={repo}>GitHub</a>

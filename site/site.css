@@ -72,8 +72,11 @@ nav,
   font-weight: 720;
   letter-spacing: -0.045em;
 }
-.wordmark svg {
-  color: var(--db-bid);
+.wordmark::before {
+  width: 28px;
+  aspect-ratio: 1;
+  background: url("../.github/assets/logo.svg") center / contain;
+  content: "";
 }
 nav {
   font-size: 0.88rem;

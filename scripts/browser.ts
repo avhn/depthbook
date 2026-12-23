@@ -7,7 +7,7 @@ const server = Bun.serve({
   port: 0,
   fetch(request) {
     const path = new URL(request.url).pathname;
-    const match = /^\/depthbook\/([\w.-]+\.(?:js|css|html))?$/.exec(path);
+    const match = /^\/depthbook\/([\w.-]+\.(?:js|css|html|svg))?$/.exec(path);
     return match
       ? new Response(Bun.file(`site/dist/${match[1] ?? "index.html"}`))
       : new Response("Not found", { status: 404 });

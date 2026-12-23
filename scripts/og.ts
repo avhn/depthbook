@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 
 // Regenerate the checked-in social preview with `bun scripts/og.ts` and local Chrome.
 const site = `${import.meta.dir}/../site`;
+const logo = Buffer.from(await Bun.file(`${site}/../.github/assets/logo.svg`).arrayBuffer());
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
@@ -10,6 +11,7 @@ try {
     <style>
       ${await Bun.file(`${site}/site.css`).text()}
       body { padding-top: 104px; text-align: center; }
+      .wordmark::before { display: none; }
       .wordmark {
         justify-content: center;
         gap: 0.25em;
@@ -22,9 +24,7 @@ try {
       .depth path { fill: currentColor; fill-opacity: 0.14; stroke: currentColor; stroke-width: 8; }
     </style>
     <div class="wordmark">
-      <svg width="150" height="150" viewBox="0 0 24 24">
-        <path fill="currentColor" d="M1 3h22v4H1zM1 10h16v4H1zM1 17h10v4H1z" />
-      </svg>
+      <img width="150" height="150" src="data:image/svg+xml;base64,${logo.toString("base64")}" />
       depthbook
     </div>
     <p>A realtime order book for TypeScript and React.</p>
