@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.4.0
+
+A book stays on screen when its exchange is about to close the connection, and a Binance book no longer shows a wrong best price after a large move. Most apps can upgrade without a change. The exceptions are listed under Changed.
+
+### New
+
+- **A planned disconnect no longer empties the screen.** Binance closes every connection after 24 hours, and both Binance and OKX announce when a server is about to stop. The book now opens the next connection first and changes over once that one has caught up. Prices used to be gone for a few seconds. That still happens if the exchange closes the old connection before the new one is ready.
+- **Binance books renew themselves.** A Binance snapshot holds 1,000 levels per side by default, and what lies beyond is unknown. After the price had moved that far, levels were missing, sometimes the best one, while the status still said `live`. Now a book ends where its snapshot does. Once more than half of the levels are used up, it gets another snapshot without reconnecting. If the price is faster than that, the book goes blank with the code `gap` and reconnects.
+- **The book waits when an exchange says so.** After too many requests, Binance refuses the next snapshot and names a time in `Retry-After`. The book now asks again only when that is over, or after a minute if no time was named. If the refusal leaves you without prices, the error has the time in `retryAfterMs`. A `fetch` of your own in `transport` can pass it on by throwing a `BookError` with that option.
+- **No old prices after sleep.** If a computer has slept for longer than `staleMs`, the prices from before are gone about five seconds after it wakes up, unless the connection has survived and a message has arrived by then. They used to stay for up to `staleMs`.
+- **A grouped view takes about half as long as before**, and a message from Kraken or Bybit about two thirds as long. [What a book costs](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md) is now measured with real trading.
+
+### Changed
+
+- A group that reaches beyond the last level of the book is left out. It used to show a size that was too small, because the book did not know all of it. Only Coinbase sends every level, and `depthLimit` counts as an end too. The 50 levels per side that Bybit sends by default covered about 25 dollars of the price of BTC in December 2026, so `grouping: "10"` leaves two or three rows per side. For more, set `adapterOptions: { depth: 200 }` or group less.
+- On Binance, the types allow a `limit` of 1000 (the default), 5000 or 7500. A smaller one still runs, but the book now ends after that many levels and goes blank with `gap` when the price moves through them. BTC does that within seconds for 100 levels and within minutes for 500. If you set one to get a short list, leave it out and use `getView({ levels: 10 })`. TypeScript does not check the options in a list of the type `OrderBookOptions[]`, so look there yourself.
+- The code `gap` also covers two new cases: the price has moved past the last level that the book knows, or a Bybit book has a level too many, which used to be `invalid`. In a recording of BTC/USDT, [nine out of ten lost updates showed this way](https://github.com/avhn/depthbook/blob/main/docs/architecture.md#bybit).
+- If an exchange sends another snapshot, it replaces the whole book. Except on Bybit, that used to count as a gap.
+- The core grew from 4.6 to 5.9 kB (minified, gzip).
+
+In an adapter of your own:
+
+- Move `feedDepth` into the object that `connect` returns and call it `depth`. The old place still works until 0.6.0.
+- A second connection takes over from the first only if its last change is at least as recent. With a snapshot request, `seq` decides that, otherwise `ts`. If your exchange sends a snapshot without a time, use `Date.now()`.
+- While `checksum` runs, the book does not show the levels that are being checked. Use the ones that the function gets.
+- If you call `parse` of a built-in adapter, check for `"closing"` before you use the frames, and pass it on. Binance and OKX announce the end of a connection this way. Every snapshot from Bybit is now a frame of the kind `snapshot`, and Kraken's frames no longer delete the levels that fall out of its depth, because the book does.
+
+In tests:
+
+- A scheduler of your own needs `now`: `() => Date.now()`, or the time of your simulated clock.
+- The book looks at the time of day every five seconds instead of starting one long timer. Let the time pass, as in `advanceTimersByTime(30000)`, instead of running the next timer. If you replace `setTimeout`, replace `Date` as well.
+- `BookError` has a new property, `retryAfterMs`. Create the errors in your fixtures with `new BookError(code, message)`.
+
+### New for adapters
+
+All of these are optional:
+
+- `snapshot.limit` is the number of levels per side that the snapshot request asks for. Set it if the exchange cuts the snapshot off there. The book then renews itself as described above.
+- `surplus: "gap"` says that the exchange never leaves more levels than `depth`, so one too many proves a loss.
+- `lifetimeMs` is the time after which the exchange closes a connection.
+- `parse` can return `"closing"` when the exchange announces that it will close this one.
+
+### Fixed
+
+- A heartbeat from Coinbase no longer changes the view, so components that show it do not render again.
+
 ## 0.3.0
 
 React components can share one connection without any wiring, and the demo page is new. Most apps can upgrade without a change. The exceptions are listed under Changed.
