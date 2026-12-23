@@ -55,6 +55,7 @@ These happen without a change in your code:
 - Markets in USDC on Coinbase, such as `BTC-USDC`, never got any prices. Coinbase keeps one book for dollars and USDC and calls it `BTC-USD`, and that looked like an answer for another market.
 - `npx depthbook` with `--grouping` took a market without orders for one whose step is too large.
 - `createLadderFormat` wrote a negative spread wrongly if it had to be rounded, for example `0.-5` for -0.054. A spread is negative while a bid is above an ask.
+- `defineAdapter` accepted a `connect` that cannot do without its options, although nobody has to pass them. Now that is a type error.
 - A listener could still hear one more event after an earlier listener had removed it.
 - A list of the ladder that somebody had scrolled went blank when it moved in the page, for example in a watchlist that is sorted again. So did one that had been scrolled before React was there.
 - The arrow keys, Page Up, Page Down, Home, End and Enter belong to the browser again while Ctrl, Alt or Cmd is down.

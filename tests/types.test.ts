@@ -40,6 +40,12 @@ test("adapter controls symbol and options inference and events narrow", () => {
   createOrderBook({ adapter: custom, symbol: "ONE", adapterOptions: { flag: true } });
   // @ts-expect-error the depth has moved into what connect returns
   defineAdapter({ ...custom, feedDepth: 100 });
+  const needy = (symbol: string, { url }: { url: string }) => ({
+    url: url + symbol,
+    parse: () => [],
+  });
+  // @ts-expect-error nobody has to pass options
+  defineAdapter({ name: "needy", connect: needy, sequence: () => "gap" });
   // @ts-expect-error symbol must come from connect, not from this string
   createOrderBook({ adapter: custom, symbol: "THREE" });
   // @ts-expect-error invalid adapter option

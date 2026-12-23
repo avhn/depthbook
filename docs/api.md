@@ -34,11 +34,11 @@ book.start();
 
 ### `defineAdapter`
 
-Describe a feed of your own. Annotate the parameters of `connect`, and the allowed symbols and options follow from them.
+Describe a feed of your own. Annotate the parameters of `connect`, and the allowed symbols and options follow from them. The options can be left out, so give them a default.
 
 ```ts
 function defineAdapter<S extends string, O extends object = Record<string, never>>(
-  adapter: Adapter<S, O>,
+  adapter: Adapter<S, O> & { readonly connect: (symbol: S, options?: O) => Feed },
 ): Adapter<S, O>;
 ```
 

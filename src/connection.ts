@@ -887,7 +887,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
 }
 
 /** Describe a feed of your own. Annotate the parameters of `connect`, and the allowed symbols
- * and options follow from them.
+ * and options follow from them. The options can be left out, so give them a default.
  * @example
  * const custom = defineAdapter({
  *   name: "Custom",
@@ -899,7 +899,8 @@ export function createOrderBook<S extends string, O extends object = Record<stri
  * });
  */
 export function defineAdapter<S extends string, O extends object = Record<string, never>>(
-  adapter: Adapter<S, O>,
+  adapter: Adapter<S, O> & { readonly connect: (symbol: S, options?: O) => Feed },
 ): Adapter<S, O> {
+  // TypeScript lets a method ask for options that can be missing, but not a property.
   return adapter;
 }
