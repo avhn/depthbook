@@ -186,21 +186,30 @@ async function checkLadder(browser: Browser) {
       const before = await selected.innerText();
       const isUpward = layout === "Stacked" && side === "Asks";
       const direction = isUpward ? 1 : -1;
-      await touch("touchStart", x, y);
-      for (const step of [20, 40, 60, 80]) await touch("touchMove", x, y + step * direction);
-      await touch("touchEnd");
       const distance = () => list.evaluate(({ scrollTop }) => Math.abs(scrollTop));
-      const rest = async () => {
-        for (let last = -1; last !== (last = await distance());) await page.waitForTimeout(100);
+      // Chrome goes on scrolling after the finger or the wheel has stopped.
+      const scroll = async (gesture: () => Promise<void>) => {
+        await list.evaluate((element) => {
+          delete document.body.dataset.scrolled;
+          const end = () => (document.body.dataset.scrolled = "yes");
+          element.addEventListener("scrollend", end, { once: true });
+        });
+        await gesture();
+        await page.waitForFunction(() => document.body.dataset.scrolled, null, { polling: 20 });
       };
-      await rest();
+      await scroll(async () => {
+        await touch("touchStart", x, y);
+        for (const step of [20, 40, 60, 80]) await touch("touchMove", x, y + step * direction);
+        await touch("touchEnd");
+      });
       check((await distance()) > 40, `${where}: a finger scrolled only ${await distance()} px`);
       check((await selected.innerText()) === before, `${where}: scrolling has selected a price`);
 
+      // A fast finger gets to the end of the list, where a wheel has nothing left to scroll.
+      await scroll(() => list.evaluate((element) => element.scrollTo(0, 0)));
       await page.mouse.move(x, y);
-      await page.mouse.wheel(0, 300 * -direction);
-      await rest();
-      check((await distance()) >= 300, `${where}: the wheel scrolled only ${await distance()} px`);
+      await scroll(() => page.mouse.wheel(0, 300 * -direction));
+      check((await distance()) === 300, `${where}: the wheel scrolled ${await distance()} px`);
       const prices = await visiblePrices(list);
       const step = layout === "Columns" && side === "Asks" ? 1 : -1;
       const isWhole = prices.every((price, index) => price === prices[0]! + step * index);
@@ -221,7 +230,7 @@ async function checkLadder(browser: Browser) {
       const active = list.locator("[aria-selected=true]");
       const row = await active.boundingBox();
       const isInside = row && row.y >= box.y - 1 && row.y + row.height <= box.y + box.height + 1;
-      check(isInside, `${where}: the active row is not in view`);
+      check(isInside, `${where}: the active row is at ${row?.y} px, the list at ${box.y} px`);
       check(
         (await list.getAttribute("aria-activedescendant")) === (await active.getAttribute("id")),
         `${where}: screen readers hear of another row`,
