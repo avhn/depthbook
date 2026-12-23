@@ -6,25 +6,20 @@ With every message, depthbook checks whether anything is missing, as far as the 
 
 ## Life of a connection
 
-```mermaid
-stateDiagram-v2
-    [*] --> idle
-    idle --> connecting: start
-    connecting --> buffering: socket open
-    buffering --> snapshot: snapshot requested
-    snapshot --> replaying: snapshot applied
-    replaying --> live: nothing missing
-    live --> error: any other failure
-    live --> stale: silence
-    stale --> resyncing
-    error --> resyncing: unless rejected
-    resyncing --> connecting: after a delay
-    error --> connecting: start
-    live --> closed: close
-    closed --> connecting: start
-```
+| State        | What it means                                                                           | What comes next                          |
+| ------------ | --------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `idle`       | Created                                                                                 | `connecting`, after `start`              |
+| `connecting` | The socket is opening                                                                   | `buffering`                              |
+| `buffering`  | The socket has just opened                                                              | `snapshot`                               |
+| `snapshot`   | Waiting for the snapshot. If it had to be requested, updates are kept until it is there | `replaying`                              |
+| `replaying`  | The snapshot is here, and the updates are being joined to it                            | `live`, once nothing is missing          |
+| `live`       | In sync, the only state with prices                                                     | `stale` or `error`, when something fails |
+| `stale`      | The exchange was silent for too long                                                    | `resyncing`                              |
+| `error`      | Anything else went wrong                                                                | `resyncing`, but not after `rejected`    |
+| `resyncing`  | Waiting before the next attempt                                                         | `connecting`                             |
+| `closed`     | Ended by `close`                                                                        | `connecting`, after `start`              |
 
-The diagram leaves out that every state before `live` can fail in the same two ways, and that `close` works everywhere.
+An attempt can fail in every state from `connecting` to `live`, and `close` works in all states.
 
 Opening the socket, receiving the snapshot and joining the updates to it each get `staleMs`, 30 seconds by default. The error says which of them took too long. Up to 4,096 updates are kept while a snapshot is on its way.
 

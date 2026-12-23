@@ -100,6 +100,28 @@ async function checkLayout(page: Page) {
   check(ladderWidth === 600, `The ladder is ${ladderWidth} px wide in 600 px of flex`);
 }
 
+/** Open every document from the list at its side, on a phone and on a large screen. */
+async function checkDocuments(browser: Browser) {
+  const page = await openPage(browser);
+  await page.goto(site.url);
+  await page.getByRole("link", { name: "Guide" }).click();
+  const list = page.getByRole("navigation", { name: "Documentation" }).getByRole("link");
+  const names = await list.allInnerTexts();
+  check(names.length === 7, `The documentation lists ${names.join(", ")}`);
+  for (const name of names) {
+    await list.getByText(name, { exact: true }).click();
+    await page.getByRole("heading", { level: 1, name }).waitFor();
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 850 });
+      const needed = await page.evaluate(() => document.documentElement.scrollWidth);
+      check(needed <= width, `${name} needs ${needed} px in a window of ${width} px`);
+      const isFolded = await page.locator("summary").isVisible();
+      check(isFolded === width < 800, `${name} has the wrong contents in ${width} px`);
+    }
+  }
+  await page.close();
+}
+
 /** The prices that somebody sees in a list, from its top to its bottom. */
 function visiblePrices(list: Locator) {
   return list.evaluate((element) => {
@@ -471,6 +493,7 @@ try {
         checkLadder(browser),
         checkChart(browser),
         checkRoom(browser),
+        checkDocuments(browser),
         checkVisitor(browser, "no-preference"),
         checkVisitor(browser, "reduce"),
       ]);

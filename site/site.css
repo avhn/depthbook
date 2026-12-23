@@ -298,6 +298,133 @@ td:last-child {
   padding-right: 0;
 }
 
+/* The documents, which scripts/site.ts makes from Markdown. */
+.docs {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 56px;
+  margin-top: 40px;
+}
+.docs aside {
+  position: sticky;
+  top: 16px;
+  align-self: start;
+  max-height: calc(100vh - 16px);
+  padding-bottom: 24px;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 20px;
+}
+.docs nav {
+  display: block;
+  font-size: inherit;
+}
+.docs aside ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.docs aside a {
+  display: block;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  text-decoration: none;
+}
+.docs aside a:hover {
+  color: var(--accent);
+}
+.docs [aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.docs .contents {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.docs details {
+  display: none;
+}
+article > :first-child {
+  margin-top: 0;
+}
+article :is(h2, h3) {
+  scroll-margin-top: 20px;
+}
+article :is(h1, h2, h3) a {
+  text-decoration: none;
+}
+article h1 {
+  font-size: 34px;
+  line-height: 40px;
+}
+article h2 {
+  margin-top: 48px;
+  font-size: 23px;
+  line-height: 30px;
+}
+article h3 {
+  margin: 36px 0 0;
+  font-size: 17px;
+  line-height: 24px;
+}
+article :is(p, ul, ol) {
+  max-width: 74ch;
+  margin: 14px 0 0;
+  line-height: 25px;
+  text-wrap: pretty;
+}
+article :is(ul, ol) {
+  padding-left: 22px;
+}
+article li {
+  margin-top: 6px;
+}
+article pre {
+  margin: 14px 0 0;
+}
+article code {
+  overflow-wrap: break-word;
+  font: 0.88em var(--mono);
+}
+article pre code {
+  font: inherit;
+}
+article :is(h2, h3) code {
+  font-weight: 700;
+}
+article .comment {
+  display: inline-block;
+  /* Next to an indent of up to six characters. */
+  max-width: calc(100% - 6ch);
+  color: var(--muted);
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+article img {
+  max-width: 100%;
+  height: auto;
+}
+article .table {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+article table {
+  margin: 0;
+}
+article :is(th, td) {
+  padding-right: 24px;
+  vertical-align: top;
+  text-align: left;
+}
+article [align="right"] {
+  text-align: right;
+}
+article td[align="right"] {
+  white-space: nowrap;
+}
+
 footer {
   margin-top: 64px;
   border-top: 1px solid var(--line);
@@ -318,6 +445,49 @@ footer a {
   .demo {
     grid-template-columns: minmax(0, 1fr);
     gap: 40px;
+  }
+}
+@media (min-width: 801px) {
+  article td code {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 800px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    margin-top: 20px;
+  }
+  .docs aside {
+    position: static;
+    max-height: none;
+    padding: 0;
+  }
+  .docs aside nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 18px;
+  }
+  .docs .contents {
+    display: none;
+  }
+  .docs details {
+    display: block;
+    margin-top: 12px;
+    padding-block: 10px;
+    border-block: 1px solid var(--line);
+  }
+  .docs summary {
+    cursor: pointer;
+  }
+  article th {
+    min-width: 110px;
+  }
+  /* A shadow at the edge, as long as there is more of the table behind it. */
+  article .table {
+    background:
+      linear-gradient(to left, var(--paper) 50%, transparent) right / 48px 100% no-repeat local,
+      linear-gradient(to left, var(--line), transparent) right / 24px 100% no-repeat scroll;
   }
 }
 @media (max-width: 720px) {

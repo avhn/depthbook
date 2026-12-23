@@ -14,10 +14,10 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 | `src/types.ts`                                                           | Public types and `BookError`                                                                                                  |
 | `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts`              | One exchange each, and the checks they share                                                                                  |
 | `src/{react,ladder,chart}.tsx`, `src/format.ts`, `src/assets/styles.css` | Hooks and badge, the ladder, the chart, display text, optional styles                                                         |
-| `src/testing.ts`                                                         | Simulated market and replay                                                                                                   |
+| `src/testing.ts`                                                         | Test market, simulated market and replay                                                                                      |
 | `docs/api.md`                                                            | Generated. Edit the doc comments in `src`, or the introduction and CSS variables in `scripts/api.ts`, then run `bun run docs` |
 | `docs/recipes.md`                                                        | Copies of checked files in `examples/recipes` and `tests`                                                                     |
-| `site/`                                                                  | The demo on GitHub Pages                                                                                                      |
+| `site/`                                                                  | The demo. `scripts/site.ts` builds it and a page for each document                                                            |
 
 [Architecture](docs/architecture.md) explains the design and the rules of each exchange.
 

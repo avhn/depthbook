@@ -20,4 +20,4 @@ A grouped view takes longer because it adds up every level in its groups, with e
 
 Coinbase needs more memory than the others because it sends all of its levels, about 38,000 in this market. The other four send between 50 and 1,000 per side.
 
-Showing a book costs more than all of this, because React and the browser have to draw it. The [demo](https://avhn.github.io/depthbook/) measures that on your computer, and the [README](https://github.com/avhn/depthbook/blob/main/README.md#reading-the-book) has the result of one run.
+Showing a book costs more than all of this, because React and the browser have to draw it. The [demo](https://avhn.github.io/depthbook/) measures that on your computer, and the result of one run is [here](https://github.com/avhn/depthbook/blob/main/README.md#reading-the-book).

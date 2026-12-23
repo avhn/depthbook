@@ -12,6 +12,7 @@ bun run verify
 ## While you work
 
 - `bun run site:dev` serves the demo, and `bun examples/index.html` serves the small React example.
+- `bun run site:build` builds the whole website, with a page for each document. It fails if a link in a document leads nowhere.
 - `bun scripts/images.ts` draws the pictures in the README and the link preview again. Run `bun run site:build` first.
 - `bun test tests/sync.test.ts` runs one file. Tests do not use the network. They run on a simulated clock and play messages by hand, with the helpers in `tests/helper.ts`. Three of them take real time: `tests/cli.test.ts` starts the command line as a process of its own, `tests/server.test.ts` answers requests, and `tests/node.mjs` connects the built package to a server on your computer, in Node.js.
 - `bun run format` formats everything. `bun run docs` writes the API reference from the doc comments.

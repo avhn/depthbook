@@ -118,6 +118,6 @@
     "bench": "bun scripts/bench.ts",
     "smoke": "bun scripts/smoke.ts",
     "site:dev": "bun site/index.html",
-    "site:build": "rm -rf site/dist && bun build site/index.html --outdir site/dist --public-path /depthbook/ --minify --production && cp site/og.png site/robots.txt site/sitemap.xml llms.txt site/dist/"
+    "site:build": "bun scripts/site.ts"
   }
 }
