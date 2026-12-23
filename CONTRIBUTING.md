@@ -39,4 +39,11 @@ Name commits `type(scope): lowercase summary`. In a pull request, say what was w
 1. Set `version` in `package.json` and add a `## X.Y.Z` section to `CHANGELOG.md`. Run `bun run verify` and `bun run smoke`, and commit both files together.
 2. Tag that commit `vX.Y.Z` and push the tag. The release workflow runs CI, publishes to npm with provenance and creates the GitHub release from the changelog section. Running it again is safe, because it skips what already exists.
 
-npm accepts the workflow as a [trusted publisher](https://docs.npmjs.com/trusted-publishers/), which is set up in the settings of the package on npmjs.com: repository `avhn/depthbook`, workflow `release.yml`, environment `npm`. If publishing fails with `ENEEDAUTH`, that entry is missing or has expired. Add it again and rerun the failed job.
+No token is stored anywhere. npm accepts the workflow as a [trusted publisher](https://docs.npmjs.com/trusted-publishers/), which a maintainer has to set up once, with npm 11.15 or newer:
+
+```sh
+npm login
+npm trust github depthbook --repository avhn/depthbook --file release.yml --environment npm --allow-publish
+```
+
+A new entry expires if nothing is published within two days. If the workflow fails with `ENEEDAUTH`, the entry is missing or has expired. Remove an expired one with `npm trust list depthbook` and `npm trust revoke --id ID depthbook`, add it again and rerun the failed job. If several versions have failed, begin with the oldest, because npm does not publish a version below the latest one.
