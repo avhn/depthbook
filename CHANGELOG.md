@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.3.0
+
+React components can share one connection without any wiring, and the demo page is new. Most apps can upgrade without a change. The exceptions are listed under Changed.
+
+### New
+
+- **`useOrderBookConnection(options)`** opens a connection for as long as the component is mounted and returns the book. Pass that book to every component that shows part of the market. It replaces the `useMemo` and the effect with `start` and `close` that sharing a connection used to take. [The recipe](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#share-one-connection-between-components) shows it.
+- **`useOrderBookStatus(book)`** gives you the status without a render for every price change.
+- **`SyncStatusBadge` takes children**, so it can speak your app's language instead of showing the name of the state.
+- **Slow connections in the simulated market.** With `feed.setLatency(500)` a connection takes half a second to open, so you can see your app wait.
+- **A new [demo page](https://avhn.github.io/depthbook/).** Pick an exchange and any of its symbols, lose an update on purpose and watch the book recover. Only Bybit cannot do that, because its numbers do not show a loss. Next to it is the code for the book you see.
+- Optional settings accept `undefined`, also with `exactOptionalPropertyTypes`. You can write `{ levels: 20, grouping: chosen }` when nothing has been chosen yet. The same goes for the optional properties of an adapter and its frames.
+- CI now runs the React tests on the packed library with React 18, next to those with React 19.
+
+### Changed
+
+- With `intervalMs`, a new status no longer waits for the interval. Prices used to stay on screen for up to `intervalMs` after a book had lost its connection. Now they are gone with the next frame.
+- `createLadderFormat` leaves out the zeros that Binance and Kraken append to every number: `97000.01` and no longer `97000.01000000`. Name the decimals yourself to get a fixed number: `createLadderFormat(view, { price: 2, size: 8 })`.
+- A server renders an empty book, even if you pass a hook one that is already live. A page starts out with what the server has rendered, and the two used to differ. To print prices on a server, pass `book.getView()` to the components.
+- After a component is unmounted, its connection closes one microtask later. In React's StrictMode, that saves the second connection that every hook used to open in development.
+- A symbol or an option that cannot work is refused right after `start()` has returned, no longer while it runs. Listeners that you add next now hear about it, also in an effect of the component that opened the connection. A test that reads the error right after `start()` has to wait for one microtask.
+- A custom `adapter`, a `scheduler` or a simulated market that is created inside a component makes React stop with "Too many re-renders". It used to open another connection with every render. Create it outside of the component.
+- With `exactOptionalPropertyTypes`, the types of the options no longer fit into a type of your own that allows a setting to be missing, but not `undefined`. Add `| undefined` to yours. If you wrote `Required<LadderFormat>` for the result of `createLadderFormat`, leave that out.
+- Sizes in the simulated market grow with the distance from the midpoint, with a few large orders in between. If a test of yours contains its numbers, they are different now.
+
+### Fixed
+
+- The hooks no longer change a ref while rendering, which React does not allow.
+- Lists and objects inside the `adapterOptions` of a custom adapter count by their values. Written inline, they used to open another connection with every render.
+- A hook takes the socket and the snapshot of one connection from the same `transport`. If the component rendered again while the socket was opening, the snapshot used to come from the newer one.
+
 ## 0.2.0
 
 Quiet markets stay live, a wrong symbol stops the book instead of being retried forever, and every `error` event names its market. Most apps can upgrade without a change.
