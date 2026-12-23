@@ -26,7 +26,7 @@ test("adapter controls symbol and options inference and events narrow", () => {
   expectTypeOf(book.getView()).toEqualTypeOf<OrderBookView>();
   book.on("error", (e) => expectTypeOf(e).toEqualTypeOf<BookError>());
   book.on("status", (s) => {
-    if (s.state === "resyncing") expectTypeOf(s.delay).toEqualTypeOf<number>();
+    if (s.state === "resyncing") expectTypeOf(s.delayMs).toEqualTypeOf<number>();
   });
   const custom = defineAdapter({
     name: "custom",
@@ -45,7 +45,7 @@ test("adapter controls symbol and options inference and events narrow", () => {
   // @ts-expect-error invalid adapter option
   createOrderBook({ adapter: custom, symbol: "ONE", adapterOptions: { flag: 2 } });
   // @ts-expect-error invalid interval
-  createOrderBook({ adapter: binance, symbol: "BTCUSDT", adapterOptions: { speed: 5 } });
+  createOrderBook({ adapter: binance, symbol: "BTCUSDT", adapterOptions: { updateMs: 5 } });
   // @ts-expect-error product ID must include a separator
   createOrderBook({ adapter: coinbase, symbol: "BTCUSD" });
   // @ts-expect-error no OKX limit option

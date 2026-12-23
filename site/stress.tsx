@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Scheduler } from "depthbook";
 import { useOrderBookConnection } from "depthbook/react";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { Depth } from "./market.js";
 
 /** Tells listeners about every single update, for comparison. */
@@ -94,10 +94,10 @@ export function Stress() {
   );
 }
 
-function createBusyFeed() {
-  const feed = createMockFeed();
-  feed.setRate(2000);
-  return feed;
+function createBusyMarket() {
+  const demo = createDemoMarket();
+  demo.setRate(2000);
+  return demo;
 }
 
 function Probe({
@@ -107,8 +107,8 @@ function Probe({
   scheduler: Scheduler | undefined;
   onSample: (sample: Sample) => void;
 }) {
-  const [feed] = useState(createBusyFeed);
-  const book = useOrderBookConnection({ ...feed.options, scheduler });
+  const [demo] = useState(createBusyMarket);
+  const book = useOrderBookConnection({ ...demo.options, scheduler });
   const renders = useRef(0);
   const countRender = useCallback(() => {
     renders.current++;

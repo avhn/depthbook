@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, render, type RenderOptions } from "@testing-li
 import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { createOrderBook, type OrderBookView, type PriceLevel } from "depthbook";
-import { OrderBookLadder, type LadderLevel, type LadderProps } from "depthbook/react";
-import { createMockFeed } from "depthbook/testing";
+import { OrderBookLadder, type LadderLevel, type OrderBookLadderProps } from "depthbook/react";
+import { createDemoMarket } from "depthbook/testing";
 import { AlertForm } from "../examples/recipes/alert.js";
 import { clock } from "./helper.js";
 
@@ -37,7 +37,11 @@ const many = viewOf(range(1000, 200, -1), range(1001, 200, 1));
 const blank = viewOf([], []);
 
 /** A ladder whose rows can be selected, and what has been selected so far. */
-function selecting(view = few, props: Partial<LadderProps> = {}, options: RenderOptions = {}) {
+function selecting(
+  view = few,
+  props: Partial<OrderBookLadderProps> = {},
+  options: RenderOptions = {},
+) {
   const selected: LadderLevel[] = [];
   const ui = (next: OrderBookView) => (
     <OrderBookLadder view={next} onSelectLevel={(level) => selected.push(level)} {...props} />
@@ -905,6 +909,16 @@ test("speaks another language, and leaves out what is in the middle for somethin
   expect(container.querySelector(".db-middle")!.textContent).toBe("Last trade 100");
 });
 
+test("a word that a translation lacks stays English", () => {
+  const labels = { bids: "Geld", asks: undefined, spread: undefined };
+  const { container, getByRole } = render(
+    <OrderBookLadder view={few} layout="stacked" labels={labels} />,
+  );
+  expect(getByRole("table", { name: "Geld" })).toBeDefined();
+  expect(getByRole("table", { name: "Asks" })).toBeDefined();
+  expect(container.querySelector(".db-middle")!.textContent).toBe("Spread 2");
+});
+
 test("spread and total show their digits, but not those of floating point", () => {
   for (const [bid, ask, spread] of [
     [0.1, 0.3, "0.2"],
@@ -978,7 +992,7 @@ test("the level is what the view says, with nothing for display in it", () => {
 test("the recipe fills its form with the selected price", async () => {
   const time = clock();
   const book = createOrderBook({
-    ...createMockFeed({ random: () => 0.5 }).options,
+    ...createDemoMarket({ random: () => 0.5 }).options,
     scheduler: time.scheduler,
   });
   const saved: string[] = [];

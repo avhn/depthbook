@@ -21,7 +21,7 @@ import {
 } from "./index.js";
 import { hasEqualValues, isEqual } from "./equal.js";
 import type { LadderFormat } from "./format.js";
-import { getRowProps, rows, type LadderRow, type RowProps } from "./ladder.js";
+import { getRowProps, rows, type BookStyle, type LadderRow, type RowProps } from "./ladder.js";
 export { DepthChart, type DepthChartLabels, type DepthChartProps } from "./chart.js";
 export { createLadderFormat, type LadderFormat, type LadderDecimals } from "./format.js";
 export {
@@ -29,6 +29,7 @@ export {
   type LadderLabels,
   type LadderLevel,
   type LadderProps,
+  type OrderBookLadderProps,
   type LadderRow,
   type BookStyle,
   type RowProps,
@@ -276,16 +277,26 @@ export interface SyncStatusBadgeProps {
   readonly status: SyncStatus;
   /** What to say about it. The name of the state by default. */
   readonly children?: ReactNode;
+  /** Another class for the element, next to `db-status`. */
+  readonly className?: string | undefined;
+  /** Styles for the element. */
+  readonly style?: BookStyle | undefined;
 }
 /** The state of the book in a word, or in words of your own. Screen readers announce it when it
  * changes.
  * @example
  * return <SyncStatusBadge status={status} />;
  */
-export function SyncStatusBadge({ status, children }: SyncStatusBadgeProps): ReactElement {
+export function SyncStatusBadge({
+  status,
+  children,
+  className = "",
+  style,
+}: SyncStatusBadgeProps): ReactElement {
   return (
     <span
-      className={children === undefined ? "db-status db-state" : "db-status"}
+      className={`db-status${children === undefined ? " db-state" : ""} ${className}`.trimEnd()}
+      style={style}
       role="status"
       data-state={status.state}
     >

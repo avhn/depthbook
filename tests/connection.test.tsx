@@ -135,6 +135,18 @@ test("lists and objects in the adapter options count by their values", async () 
   expect(sockets).toHaveLength(2);
 });
 
+test("an adapter option can have the name of something that every object inherits", () => {
+  const { settings } = market();
+  const initialProps: object = { constructor: Object };
+  const hook = renderHook(
+    (adapterOptions) => useOrderBookConnection({ ...settings(), adapterOptions }),
+    { initialProps },
+  );
+  const book = hook.result.current;
+  hook.rerender({ depth: 25 });
+  expect(hook.result.current).not.toBe(book);
+});
+
 test("an adapter option named by a symbol is a setting, too", () => {
   const channel = Symbol("channel");
   const { settings } = market();
@@ -168,8 +180,11 @@ test("an adapter option of another kind is another setting", () => {
   expect(hook.result.current).not.toBe(list);
   hook.rerender({ channels: { spot: undefined } });
   const named = hook.result.current;
+  hook.rerender({ channels: { futures: undefined } });
+  const renamed = hook.result.current;
+  expect(renamed).not.toBe(named);
   hook.rerender({ channels: {} });
-  expect(hook.result.current).not.toBe(named);
+  expect(hook.result.current).not.toBe(renamed);
   // Nobody can tell what is inside of any other object, so two of them are never the same.
   const books = new Set([other]);
   for (const channels of [new Set(["books"]), new Set(["trades"])]) {

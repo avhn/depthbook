@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createOrderBook, type Socket, type SyncStatus } from "depthbook";
-import { okx, okxChecksum } from "depthbook/okx";
+import { okx } from "depthbook/okx";
 import { binance } from "depthbook/binance";
 import { coinbase } from "depthbook/coinbase";
 import { bybit } from "depthbook/bybit";
@@ -48,7 +48,7 @@ test("a synchronous Bybit subscription snapshot stays live without another frame
   book.start();
   ws.onopen?.();
   time.advance(16);
-  expect(states).toEqual(["connecting", "buffering", "snapshot", "replaying", "live"]);
+  expect(states).toEqual(["connecting", "live"]);
   expect(book.getSnapshot()).toMatchObject({ seq: 1, updates: 1, status: { state: "live" } });
   expect(book.getView().bids[0]?.size).toBe("2");
   book.close();
@@ -95,7 +95,7 @@ test("checksum code sees no price that is not verified, and a closing socket see
       ...okx,
       checksum: (bids, asks) => {
         observed.push(["verify", book.getSnapshot().status.state, book.getView().bids[0]?.size]);
-        return okxChecksum(bids, asks);
+        return okx.checksum!(bids, asks);
       },
     },
     symbol: "BTC-USDT",
@@ -115,7 +115,7 @@ test("checksum code sees no price that is not verified, and a closing socket see
   ws.onmessage?.({ data: envelope("101", false) });
   expect(observed).toEqual([
     ["verify", "live", undefined],
-    ["close", "error", null, 0],
+    ["close", "resyncing", null, 0],
   ]);
   expect(book.getSnapshot().status).toMatchObject({
     state: "resyncing",
@@ -239,7 +239,7 @@ test("a nested close supersedes resyncing for remaining listeners", () => {
   send(frame(1));
   send(frame(3));
   expect(mismatches).toEqual([]);
-  expect(received.slice(-2)).toEqual(["error", "closed"]);
+  expect(received).toEqual(["connecting", "live", "closed"]);
 });
 test("a listener never gets an update from before another one closed the book", () => {
   const { scheduler } = clock();
@@ -264,11 +264,8 @@ test("a listener never gets an update from before another one closed the book", 
 test("a new status does not wait for the interval if one listener keeps it from the next", () => {
   const { book, start, send, advance } = setup({ intervalMs: 1000 });
   const heard: string[] = [];
-  let isLive = false;
   book.subscribe(() => {
-    if (isLive || book.getSnapshot().status.state !== "live") return;
-    isLive = true;
-    send(frame(2));
+    if (book.getSnapshot().status.state === "live") book.close();
   });
   book.subscribe(() => heard.push(book.getSnapshot().status.state));
   start();
@@ -276,7 +273,22 @@ test("a new status does not wait for the interval if one listener keeps it from 
   advance(16);
   expect(heard).toEqual([]);
   advance(16);
-  expect(heard).toEqual(["live"]);
+  expect(heard).toEqual(["closed"]);
+});
+
+test("a message that one listener brings forward does not keep the last one from the next", () => {
+  const { book, start, send, advance } = setup({ intervalMs: 1000 });
+  const heard: (number | null)[] = [];
+  book.subscribe(() => {
+    if (book.getSnapshot().seq === 1) send(frame(2));
+  });
+  book.subscribe(() => heard.push(book.getSnapshot().seq));
+  start();
+  send(frame(1));
+  advance(16);
+  expect(heard).toEqual([1]);
+  advance(1000);
+  expect(heard).toEqual([1, 2]);
 });
 
 test("prices that change inside a listener wait for the interval", () => {
@@ -314,7 +326,7 @@ test("a book that is closed while a message is read or a retry is planned stays 
     reading.start();
     await Promise.resolve();
     if (live) reading.send(frame(2));
-    expect(reading.book.getSnapshot().status.state).toBe(live ? "live" : "replaying");
+    expect(reading.book.getSnapshot().status.state).toBe(live ? "live" : "connecting");
     reading.send("bye");
     reading.advance(16);
     expect(reading.book.getSnapshot().status.state).toBe("closed");

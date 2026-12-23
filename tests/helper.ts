@@ -75,7 +75,7 @@ export function network(fetch: Transport["fetch"] = () => new Promise(() => {}))
 /** The frames in one message. */
 export function read(feed: Feed, text: string) {
   const frames = feed.parse(text);
-  if (frames === "closing") throw new Error("Expected frames");
+  if (typeof frames === "string") throw new Error("Expected frames");
   return frames;
 }
 export const adapter = defineAdapter({

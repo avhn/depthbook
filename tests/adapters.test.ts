@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createOrderBook, type OrderBookOptions, type Level } from "depthbook";
 import { binance } from "depthbook/binance";
-import { okx, okxChecksum } from "depthbook/okx";
+import { okx } from "depthbook/okx";
 import { coinbase, type CoinbaseSymbol } from "depthbook/coinbase";
 import { createReplay } from "depthbook/testing";
 import { clock } from "./helper.js";
@@ -112,10 +112,11 @@ const asks: Level[] = [
 ];
 test("legacy OKX worked example interleaves both sides, including unequal lengths and top 25 cutoff", () => {
   // Independent signed CRC32 values from zlib, not the adapter under test.
-  expect(okxChecksum(bids, asks)).toBe(-1737562028);
-  expect(okxChecksum(bids.slice(0, 1), asks)).toBe(-843843717);
+  const checksum = okx.checksum!;
+  expect(checksum(bids, asks)).toBe(-1737562028);
+  expect(checksum(bids.slice(0, 1), asks)).toBe(-843843717);
   const many = Array<Level>(26).fill(["1", "2"]);
-  expect(okxChecksum(many, asks)).toBe(okxChecksum(many.slice(0, 25), asks));
+  expect(checksum(many, asks)).toBe(checksum(many.slice(0, 25), asks));
 });
 function okxSession() {
   const replay = createReplay(),
@@ -248,8 +249,17 @@ test("Binance and OKX say when they are about to close a connection", () => {
   // OKX announces other things, too.
   expect(okx.connect("BTC-USDT").parse(notice("64009"))).toEqual([]);
 });
+test("a Binance book never claims more levels than Binance sends", () => {
+  const limitOf = (limit: number) => {
+    const { snapshot } = binance.connect("BTCUSDT", { limit: limit as 7500 });
+    return [snapshot?.limit, new URL(snapshot!.url).searchParams.get("limit")];
+  };
+  expect(limitOf(7500)).toEqual([7500, "7500"]);
+  // Binance would answer with 7500 levels, and the book has to know where they end.
+  expect(limitOf(10000)).toEqual([7500, "7500"]);
+});
 test("malformed or misrouted market data fails closed", () => {
-  const b = binance.connect("ETHUSDT", { speed: 1000 });
+  const b = binance.connect("ETHUSDT", { updateMs: 1000 });
   expect(b.url.endsWith("@depth")).toBe(true);
   expect(() => b.parse("[]")).toThrow();
   expect(() => b.parse('{"s":"BTCUSDT"}')).toThrow();
@@ -257,6 +267,8 @@ test("malformed or misrouted market data fails closed", () => {
   expect(() => b.snapshot?.parse({ lastUpdateId: 1, bids: [[42, 2]], asks: [] })).toThrow();
   expect(() => b.snapshot?.parse({ lastUpdateId: 2 ** 54, bids: [], asks: [] })).toThrow();
   expect(okx.connect("BTC-USDT").parse("pong")).toEqual([]);
+  const empty = '{"arg":{"channel":"books","instId":"BTC-USDT"},"action":"update","data":[]}';
+  expect(() => okx.connect("BTC-USDT").parse(empty)).toThrow("Unexpected market data");
   expect(() =>
     okx.connect("BTC-USDT").parse('{"event":"error","msg":"invalid subscription"}'),
   ).toThrow("invalid subscription");

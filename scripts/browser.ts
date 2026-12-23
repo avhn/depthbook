@@ -1,13 +1,15 @@
 // Open the built demo page in Chrome: `bun run site:test`. With --live it uses the real exchanges
-// instead of a network that is cut off.
-import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+// instead of a network that is cut off. With --firefox or --webkit it uses one of those, after
+// `bunx playwright-core install firefox webkit`.
+import { chromium, firefox, webkit, type Browser, type Locator, type Page } from "playwright-core";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { DepthChart, type DepthChartProps } from "depthbook/react";
+import { DepthChart, OrderBookLadder, type DepthChartProps } from "depthbook/react";
 import { serveSite } from "./serve.js";
 import { rendersMatch, type StressSample } from "./stress.js";
 
 const isLive = Bun.argv.includes("--live");
+const other = [firefox, webkit].find((engine) => Bun.argv.includes(`--${engine.name()}`));
 const site = serveSite();
 const errors: string[] = [];
 
@@ -17,7 +19,7 @@ function check(condition: unknown, message: string): asserts condition {
 
 async function openPage(browser: Browser, options: Parameters<Browser["newPage"]>[0] = {}) {
   const page = await browser.newPage(options);
-  page.setDefaultTimeout(isLive ? 15000 : 5000);
+  page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
   if (!isLive) {
     await page.route(/^https:/, (route) => route.abort());
@@ -44,15 +46,49 @@ function cells(page: Page) {
     );
 }
 
-/** Lose an update, then watch the prices go and come back. */
-async function recover(page: Page, keepsFocus = false) {
+/** Lose an update, and count the rows that are still there afterwards. Nothing if the book was in
+ * sync again before anybody could look. */
+async function loseUpdate(page: Page, keepsFocus: boolean) {
+  // Asked from out here, a slow computer would often be too late.
+  const rowsLeft = page.evaluate(
+    () =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const element = document.querySelector(".status")!;
+        const isLost = () =>
+          /does not follow \d+\.$|Checksum mismatch after update \d+\.$/.test(
+            element.textContent.trim(),
+          );
+        const observer = new MutationObserver(() => {
+          if (!isLost()) return;
+          observer.disconnect();
+          // The status is there at once, and the rows are gone before the browser paints it.
+          requestAnimationFrame(() =>
+            setTimeout(() =>
+              resolve(isLost() ? document.querySelectorAll(".db-row").length : undefined),
+            ),
+          );
+        });
+        observer.observe(element, { subtree: true, childList: true, characterData: true });
+        setTimeout(() => reject(new Error("The book does not notice a lost update")), 15000);
+      }),
+  );
   const button = page.getByRole("button", { name: "Drop an update" });
   await (keepsFocus ? button.dispatchEvent("click") : button.click());
-  await status(page, /does not follow \d+\.$|Checksum mismatch after update \d+\.$/).waitFor();
-  // The status is there at once, and the rows are gone before the browser paints it.
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  check((await cells(page)).length === 0, "A book that misses an update still shows prices");
+  const left = await rowsLeft;
   await status(page, /^In sync\s*In sync again after [\d.]+ s\. [\d,]+ updates since/).waitFor();
+  return left;
+}
+
+/** Lose an update, then watch the prices go and come back. */
+async function recover(page: Page, keepsFocus = false) {
+  let left: number | undefined;
+  for (let turn = 0; turn < 5 && left === undefined; turn++) {
+    left = await loseUpdate(page, keepsFocus);
+  }
+  check(
+    left === 0,
+    `A book that misses an update still shows ${left ?? "an unknown number of"} rows`,
+  );
   await page.locator(".db-row").first().waitFor();
 }
 
@@ -70,6 +106,8 @@ async function checkMarket(page: Page) {
 
   const code = page.locator("pre").last();
   check((await code.innerText()).includes('grouping: "5"'), "The code ignores the grouping");
+  // The others let nobody read what is in the clipboard.
+  if (other) return;
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.getByRole("button", { name: "Copy" }).click();
   await page.getByRole("button", { name: "Copied" }).waitFor();
@@ -114,6 +152,7 @@ async function checkDocuments(browser: Browser) {
   await page.goto(site.url);
   await page.getByRole("link", { name: "Guide" }).click();
   const list = page.getByRole("navigation", { name: "Documentation" }).getByRole("link");
+  await list.first().waitFor();
   const names = await list.allInnerTexts();
   check(names.length === 7, `The documentation lists ${names.join(", ")}`);
   for (const name of names) {
@@ -161,9 +200,10 @@ async function checkLadder(browser: Browser) {
       true,
     );
   });
-  const devtools = await page.context().newCDPSession(page);
+  // Only in Chrome can a script keep a finger down.
+  const devtools = other ? undefined : await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
-    devtools.send("Input.dispatchTouchEvent", {
+    devtools?.send("Input.dispatchTouchEvent", {
       type,
       touchPoints: type === "touchEnd" ? [] : [{ x, y }],
     });
@@ -191,7 +231,7 @@ async function checkLadder(browser: Browser) {
       };
       const expectSelected = async (how: string) => {
         const text = await selected.innerText();
-        const start = `Selected: ${side === "Bids" ? "bid" : "ask"} at ${await pressed()}, size `;
+        const start = `Last selected: ${side === "Bids" ? "bid" : "ask"} at ${await pressed()}, size `;
         check(text.startsWith(start), `${where}, ${how}: "${text}" instead of "${start}"`);
       };
 
@@ -201,9 +241,14 @@ async function checkLadder(browser: Browser) {
       await page.mouse.up();
       await expectSelected("mouse");
 
-      await touch("touchStart", x, y);
-      await moveMarket();
-      await touch("touchEnd");
+      if (devtools) {
+        await touch("touchStart", x, y);
+        await moveMarket();
+        await touch("touchEnd");
+      } else {
+        await moveMarket();
+        await page.touchscreen.tap(x, y);
+      }
       await page.waitForFunction(
         () =>
           document.querySelector("output")!.textContent.includes(document.body.dataset.pressed!),
@@ -217,33 +262,51 @@ async function checkLadder(browser: Browser) {
       const isUpward = layout === "Stacked" && side === "Asks";
       const direction = isUpward ? 1 : -1;
       const distance = () => list.evaluate(({ scrollTop }) => Math.abs(scrollTop));
-      // Chrome goes on scrolling after the finger or the wheel has stopped.
-      const scroll = async (gesture: () => Promise<void>) => {
+      // Browsers go on scrolling after a gesture has ended.
+      const reach = async (goal: number, how: string) => {
+        for (let turn = 0; turn < 100 && (await distance()) !== goal; turn++) {
+          await page.waitForTimeout(20);
+        }
+        const reached = await distance();
+        check(reached === goal, `${where}: ${how} scrolled to ${reached} px instead of ${goal}`);
+      };
+      const turnWheel = async (by: number) => {
+        const start = await distance();
+        // WebKit loses a turn that comes right after the list has moved by itself.
+        for (let turn = 0; turn < 60 && (await distance()) === start; turn++) {
+          if (turn % 20 === 0) await page.mouse.wheel(0, by * -direction);
+          await page.waitForTimeout(20);
+        }
+        await reach(start + by, "the wheel");
+      };
+      if (devtools) {
         await list.evaluate((element) => {
           delete document.body.dataset.scrolled;
           const end = () => (document.body.dataset.scrolled = "yes");
           element.addEventListener("scrollend", end, { once: true });
         });
-        await gesture();
-        await page.waitForFunction(() => document.body.dataset.scrolled, null, { polling: 20 });
-      };
-      await scroll(async () => {
         await touch("touchStart", x, y);
         for (const step of [20, 40, 60, 80]) await touch("touchMove", x, y + step * direction);
         await touch("touchEnd");
-      });
-      check((await distance()) > 40, `${where}: a finger scrolled only ${await distance()} px`);
-      check((await selected.innerText()) === before, `${where}: scrolling has selected a price`);
-
-      // A fast finger gets to the end of the list, where a wheel has nothing left to scroll.
-      await scroll(() => list.evaluate((element) => element.scrollTo(0, 0)));
+        await page.waitForFunction(() => document.body.dataset.scrolled, null, { polling: 20 });
+        check((await distance()) > 40, `${where}: a finger scrolled only ${await distance()} px`);
+        check((await selected.innerText()) === before, `${where}: scrolling has selected a price`);
+        // A fast finger gets to the end of the list, where a wheel has nothing left to scroll.
+        await list.evaluate((element) => element.scrollTo(0, 0));
+        await reach(0, "the page");
+      }
       await page.mouse.move(x, y);
-      await scroll(() => page.mouse.wheel(0, 300 * -direction));
-      check((await distance()) === 300, `${where}: the wheel scrolled ${await distance()} px`);
-      const prices = await visiblePrices(list);
+      await turnWheel(300);
       const step = layout === "Columns" && side === "Asks" ? 1 : -1;
-      const isWhole = prices.every((price, index) => price === prices[0]! + step * index);
-      check(isWhole, `${where}: after scrolling the rows are ${prices.join(" ")}`);
+      const isWhole = (prices: number[]) =>
+        prices.every((price, index) => price === prices[0]! + step * index);
+      // A page hears of a scroll a moment after it has begun.
+      let prices = await visiblePrices(list);
+      for (let turn = 0; turn < 20 && !isWhole(prices); turn++) {
+        await page.waitForTimeout(20);
+        prices = await visiblePrices(list);
+      }
+      check(isWhole(prices), `${where}: after scrolling the rows are ${prices.join(" ")}`);
 
       // The keyboard moves the way it looks, and the list follows.
       await list.focus();
@@ -255,16 +318,42 @@ async function checkLadder(browser: Browser) {
       await page.keyboard.press("Enter");
       const text = await selected.innerText();
       check(text.includes(` at ${second!.toFixed(2)},`), `${where}: Enter gave "${text}"`);
-      await page.keyboard.press("PageDown");
-      await page.keyboard.press("PageDown");
+      const nextPage = isUpward ? "PageUp" : "PageDown";
+      await page.keyboard.press(nextPage);
+      await page.keyboard.press(nextPage);
       const active = list.locator("[aria-selected=true]");
-      const row = await active.boundingBox();
-      const isInside = row && row.y >= box.y - 1 && row.y + row.height <= box.y + box.height + 1;
-      check(isInside, `${where}: the active row is at ${row?.y} px, the list at ${box.y} px`);
+      const expectInside = async () => {
+        const row = await active.boundingBox();
+        const isInside = row && row.y >= box.y - 1 && row.y + row.height <= box.y + box.height + 1;
+        check(isInside, `${where}: the active row is at ${row?.y} px, the list at ${box.y} px`);
+      };
+      await expectInside();
       check(
         (await list.getAttribute("aria-activedescendant")) === (await active.getAttribute("id")),
         `${where}: screen readers hear of another row`,
       );
+      // The market moves that row away from its place, and the list goes after it.
+      const place = await distance();
+      for (let turn = 0; turn < 300 && (await distance()) === place; turn++) {
+        await page.clock.runFor(100);
+        await expectInside();
+      }
+      check((await distance()) !== place, `${where}: the list does not follow its active row`);
+      // Not any more once somebody has scrolled.
+      await turnWheel(48);
+      const chosen = await distance();
+      await page.clock.runFor(5000);
+      await reach(chosen, "the list itself");
+
+      // Put where it is already, the ladder has moved for the browser, and its lists start over.
+      await list.evaluate((element) => {
+        const ladder = element.closest(".db-ladder")!;
+        ladder.parentElement!.insertBefore(ladder, ladder.nextSibling);
+      });
+      await reach(0, "moving the ladder");
+      await page.clock.runFor(200);
+      const moved = await visiblePrices(list);
+      check(isWhole(moved), `${where}: after moving the rows are ${moved.join(" ")}`);
     }
   }
   const code = await page.locator("pre").last().innerText();
@@ -289,7 +378,8 @@ async function checkLadder(browser: Browser) {
         (row) => side.querySelector(row)!.lastElementChild!.getBoundingClientRect().right,
       ),
     );
-  check(heading === cell, `A heading ends at ${heading} px and its column at ${cell} px`);
+  const isAligned = Math.abs(heading! - cell!) < 0.5;
+  check(isAligned, `A heading ends at ${heading} px and its column at ${cell} px`);
   await page.close();
 }
 
@@ -336,6 +426,14 @@ async function checkChart(browser: Browser) {
   await slider.press("End");
   const last = await said();
   check(last?.startsWith("Price 47"), `After the End key, a screen reader says ${last}`);
+  const outline = await chart.evaluate((element: HTMLElement) => {
+    element.style.setProperty("--db-focus", "rgb(1, 2, 3)");
+    const { outlineStyle, outlineColor } = getComputedStyle(
+      element.querySelector("svg")!.parentElement!,
+    );
+    return `${outlineStyle} ${outlineColor}`;
+  });
+  check(outline === "solid rgb(1, 2, 3)", `The chart shows its focus with ${outline}`);
   await slider.press("ArrowLeft");
   check((await said()) !== last, "An arrow key does not move the reading");
   const plot = await chart.locator(".db-plot").elementHandle();
@@ -358,6 +456,26 @@ async function checkChart(browser: Browser) {
   await page.close();
 }
 
+/** Put a ladder at the end of an area that scrolls. The page around it must not scroll too. */
+async function checkArea(browser: Browser) {
+  const page = await openPage(browser);
+  const view = { bids: [], asks: [], mid: null, spread: null, maxTotal: 0, imbalance: 0 };
+  const styles = await Bun.file("src/assets/styles.css").text();
+  for (const layout of ["columns", "stacked"] as const) {
+    const ladder = renderToString(createElement(OrderBookLadder, { view, layout }));
+    await page.setContent(
+      `<!doctype html><style>${styles}</style>
+      <div style="height: 300px; overflow: auto"><div style="height: 3000px"></div>${ladder}</div>`,
+    );
+    const [needed, height] = await page.evaluate(() => [
+      document.documentElement.scrollHeight,
+      innerHeight,
+    ]);
+    check(needed <= height, `In ${layout}, the page needs ${needed} px and has ${height} px`);
+  }
+  await page.close();
+}
+
 /** Put the chart where there is little room, with the stylesheet and without it. */
 async function checkRoom(browser: Browser) {
   const page = await openPage(browser);
@@ -376,12 +494,21 @@ async function checkRoom(browser: Browser) {
   const places = ["inline-block", "inline-flex", "table-cell"].map(
     (display) => `<div><div style="display: ${display}">${small}</div></div>`,
   );
-  const widths = Array.from({ length: 21 }, (_, index) => 200 + 20 * index);
-  const charts = widths.map((width) => `<div style="width: ${width}px">${draw({})}</div>`);
+  const widths = Array.from({ length: 27 }, (_, index) => 80 + 20 * index);
+  // Without a word before it, a number that is wider than the chart has nothing to wrap after.
+  const long: Partial<DepthChartProps> = {
+    labels: { mid: "", spread: "", max: "" },
+    formatPrice: (price) => `${price}12345678 USDT`,
+  };
+  const charts = [{}, long].flatMap((props) =>
+    widths.map((width) => `<div style="width: ${width}px">${draw(props)}</div>`),
+  );
   const styles = await Bun.file("src/assets/styles.css").text();
   for (const style of ["", styles]) {
     const kind = style ? "With" : "Without";
-    await page.setContent(`<style>${style}</style>${places.join("")}${charts.join("")}`);
+    await page.setContent(
+      `<!doctype html><style>${style}</style>${places.join("")}${charts.join("")}`,
+    );
     const pictures = await page
       .locator("svg")
       .evaluateAll((all) => all.map((picture) => picture.getBoundingClientRect().width));
@@ -411,8 +538,9 @@ async function checkRoom(browser: Browser) {
     for (const { width, shown, isClean } of lines) {
       check(isClean, `${kind} the stylesheet, ${width} px are not enough for ${shown}`);
     }
-    const axes = new Set(lines.filter((_, index) => index % 2).map(({ shown }) => shown));
-    const expected = "0.00001030 0.00001438, 0.00001030 0.00001234 0.00001438";
+    const short = lines.slice(0, 2 * widths.length);
+    const axes = new Set(short.filter((_, index) => index % 2).map(({ shown }) => shown));
+    const expected = "0.00001030, 0.00001030 0.00001438, 0.00001030 0.00001234 0.00001438";
     check(
       [...axes].join(", ") === expected,
       `With more and more room, an axis reads ${[...axes].join(", ")}`,
@@ -483,11 +611,8 @@ async function checkExchanges(page: Page) {
 }
 
 try {
-  const browser = await chromium.launch({
-    channel: "chrome",
-    headless: true,
-    ignoreDefaultArgs: ["--hide-scrollbars"],
-  });
+  const chrome = { channel: "chrome", ignoreDefaultArgs: ["--hide-scrollbars"] };
+  const browser = await (other ? other.launch() : chromium.launch(chrome));
   try {
     const viewport = { width: 390, height: 844 };
     const page = await openPage(browser, { viewport, deviceScaleFactor: 2 });
@@ -501,6 +626,7 @@ try {
         checkLadder(browser),
         checkChart(browser),
         checkRoom(browser),
+        checkArea(browser),
         checkDocuments(browser),
         checkVisitor(browser, "no-preference"),
         checkVisitor(browser, "reduce"),

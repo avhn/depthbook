@@ -15,6 +15,8 @@ An order book arrives as one snapshot followed by changes. depthbook checks ever
 | React                                                     | The hooks from `depthbook/react`                              |
 | Tests                                                     | Any of these with `createTestMarket(prices).options`          |
 
+The command prints one JSON object per line: `exchange`, `symbol`, `ts`, `error` and the properties of a view, described below. Exit code 0 means done, 1 no prices in time, so try again, and 2 wrong arguments or market, so do not. The reason goes to stderr. It needs Node.js 22. With `--watch`, it goes on until you stop it, and a failure is a line with an `error`. Only a market that the exchange refuses ends it, with 2.
+
 `market` is an adapter and a symbol: `{ adapter: okx, symbol: "BTC-USDT" }`. In a variable of its own, it needs `as const` or the type `OrderBookOptions`.
 
 ```ts
@@ -26,13 +28,13 @@ import { okx } from "depthbook/okx";
 const { bids, asks, ts } = await readOrderBook({ adapter: okx, symbol: "BTC-USDT" }, { levels: 5 });
 console.log(new Date(ts), bids[0]?.price, asks[0]?.price);
 
-// There is a turn whenever the book has changed, at most every 16 ms (in a browser, once per
-// frame). With `intervalMs: 1000` next to the symbol, it is once per second. A failure, and the
-// first prices after it, do not wait for that. Each turn has the newest state, so a slow loop
-// skips what is over. `break` disconnects.
-// After a failure there is one turn with `error` and no prices, and the loop goes on by itself.
-// A slow loop skips a failure that is over. The `error` event of `createOrderBook` skips none.
-// Only `rejected` ends the loop, by throwing. If you follow several markets, catch it for each.
+// The body runs after a change, at most once every 16 ms, or once per second with
+// `intervalMs: 1000` next to the symbol. A failure and the first prices after it come without that
+// wait. After a failure there is one turn with `error` and no prices, and the loop goes on by
+// itself. Only `rejected` ends it, by throwing: if you follow several markets, catch it for each.
+// `break` disconnects.
+// Each turn has the newest state. A slow loop does not see what came and went while it was busy,
+// not even a failure. The `error` event of a book from `createOrderBook` reports every failure.
 for await (const { error, mid } of streamOrderBook({ adapter: okx, symbol: "BTC-USDT" })) {
   if (error) console.warn(error.code, error.message);
   else console.log(mid);
@@ -51,23 +53,23 @@ import { createTestMarket } from "depthbook/testing";
 
 const market = createTestMarket({ bids: [["99", "2"]], asks: [["101", "1"]] });
 const { mid } = await readOrderBook(market.options); // 100
-market.set({ asks: [["100", "5"]] }); // these are all asks now, and the bids stay
+market.set({ asks: [["100", "5"]] }); // replaces all asks, the bids stay as they are
 market.fail("gap"); // no prices until market.recover()
 console.log(mid, market.book.getSnapshot().status.state); // 100 "resyncing"
 ```
 
 - `market.options` goes wherever a market does. `market.book` is an open book, for a component that takes one. So give your component a prop for the market or the book.
 - When a call returns, every book on the market has changed. There is nothing to wait for, but React needs `act(() => market.set(...))`.
-- `fail` takes the code of a `BookError`, except `listener` and `timeout`, and an optional message. After `"rejected"`, books stop, and need `start()` after `recover()`. A book without an `error` listener logs a refusal to the console. `fail("stale")` is what follows a silence of `staleMs`.
+- `fail` takes the code of a `BookError`, except `listener` and `timeout`, and an optional message. After `"rejected"`, books stop, and need `start()` after `recover()`. A book without an `error` listener logs a refusal to the console, and the hooks add none. If a component adds one, render it first and then call `fail`. `fail("stale")` is what follows a silence of `staleMs`.
 - Vitest and `bun test` import the package as it is. Jest needs `NODE_OPTIONS=--experimental-vm-modules`, or `transformIgnorePatterns: ["/node_modules/(?!depthbook/)"]` with the presets in `babel.config.js` and not in `.babelrc`. Tests of components need a DOM, as always.
-- `createMockFeed().options` moves by itself and loses an update with `injectGap()`. Use it for a demo, not for a test.
-- `createReplay()` plays messages into an adapter that you have written: `{ adapter, symbol, transport: replay.transport }`, then `replay.open()` and `replay.send(message)`.
+- `createDemoMarket().options` moves by itself and loses an update with `dropUpdate()`. Use it for a demo, not for a test.
+- `createReplay()` plays messages into an adapter that you have written: `{ adapter, symbol, transport: replay.transport }`, then `book.start()`, `replay.open()` and `replay.send(message)`. Before `start`, both do nothing.
 
 ## Connect to an exchange
 
 | Exchange | Adapter and import                       | Symbol     | `adapterOptions`                                                                                        |
 | -------- | ---------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------- |
-| Binance  | `binance` from `"depthbook/binance"`     | `BTCUSDT`  | `limit`: 1000 (default), 5000, 7500. `speed`: 100 (default) or 1000 ms                         |
+| Binance  | `binance` from `"depthbook/binance"`     | `BTCUSDT`  | `limit`: 1000 (default), 5000, 7500. `updateMs`: 100 (default), 1000                                    |
 | OKX      | `okx` from `"depthbook/okx"`             | `BTC-USDT` | None, always 400 levels                                                                                 |
 | Coinbase | `coinbase` from `"depthbook/coinbase"`   | `BTC-USD`  | None, always the full book                                                                              |
 | Kraken   | `kraken` from `"depthbook/kraken"`       | `BTC/USD`  | `depth`: 10, 25, 100 (default), 500, 1000                                                               |
@@ -92,20 +94,24 @@ book.start();
 
 A symbol that is only known at runtime has to be uppercase and cast: `symbol.toUpperCase() as BinanceSymbol`. That type comes from `depthbook/binance`, and every exchange has one. For a list of markets on different exchanges, use the type `OrderBookOptions[]`. It takes any text as a symbol, so a typo there shows up as `rejected` when the book runs.
 
-Three options work the same on every exchange:
+Two options work the same on every exchange:
 
 - `intervalMs`: call `update` listeners and components at most this often, not once per display frame. Only prices wait for it. A new status comes with the next frame, so prices never stay on screen after a failure.
 - `staleMs` (30000): how long silence is accepted. If the exchange answers but no level changes for this long, the book checks itself against a second connection, so a quiet market can have two for a moment.
-- `depthLimit`: use only this many levels per side.
 
 ## What you get back
 
-- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null. Those two are also null when one side of a live book is empty.
+- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null. Those two are also null when one side of a live book is empty. `maxTotal` is the larger total of the two sides, and `imbalance` goes from -1 (only asks) to 1 (only bids).
 - A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw.
 - A group that reaches beyond the last level of the book is left out. If a live book has no rows with `grouping` but has some without it, the step is too large for its depth.
-- `getSnapshot()` returns `{ status, version, updates, seq, ts, checksum }`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
+- `getSnapshot()` has everything but the prices: `{ status, version, updates, seq, ts, checksum }`. `seq` and `ts` are null unless the book is live. `checksum` is `"verified"` or `"unavailable"`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
 - Both return the same object until something changes, so they are safe for `useSyncExternalStore` and memoization.
-- `status.state` is `idle`, `connecting`, `buffering`, `snapshot`, `replaying`, `live`, `stale`, `error`, `resyncing` or `closed`. `stale`, `error` and `resyncing` carry `error`, and `resyncing` also has `attempt` and `delay`.
+- `status.state` is one of six:
+  - `idle`, before `start`, and `closed`, after `close`.
+  - `connecting`: started, no prices yet.
+  - `live`: in sync, the only state with prices.
+  - `resyncing`: something failed, and the book is trying again. It stays in this state until it is live. `error` is the last failure, `attempt` the number of failures since the book was last live, and `delayMs` the wait before the next attempt.
+  - `error`: refused, with the reason as `error`. Nothing happens until you call `start()`.
 
 ## Errors
 
@@ -120,7 +126,7 @@ Three options work the same on every exchange:
 | `listener`   | One of your listeners threw                                                | Keeps running                   |
 | `timeout`    | Only from `readOrderBook`: no prices in time. `cause` is the last failure  | Closed. Call it again           |
 
-The status stays `error` only after `rejected`. After every other failure it goes on to `resyncing` at once, so `status.state === "error"` is the right condition for a "Try again" button.
+The state is `error` only after `rejected`, and `resyncing` after every other failure. So `status.state === "error"` is the right condition for a "Try again" button. An error in `JSON.stringify` keeps its code and message.
 
 In a browser, an unknown Binance symbol is `transport` instead of `rejected`, because Binance does not let web pages read its answer.
 
@@ -158,17 +164,16 @@ function Ladder({ book }: { book: OrderBook }) {
 ```
 
 - `useOrderBookConnection(options)` connects while the component is mounted and returns the book. It does not render when prices change. Inline options are fine, because they are compared by value.
-- `useOrderBookStatus(book)` renders when the status changes, not when prices do.
+- `useOrderBookStatus(book)` renders when the status changes, not when prices do. `<SyncStatusBadge status={status} />` shows it with a dot, and with your words as `children`.
 - `useOrderBook(book, { levels, grouping })` returns the view. `useOrderBook(book, {}, (view) => view.mid)` renders only when the selected value has changed. Return a primitive or a stable object.
 - `useOrderBookLadder(book, { levels, grouping })` gives rows with `key`, `side`, `fraction` and display text for your own markup. It needs no DOM.
 - `createLadderFormat(view)` returns `formatPrice` and `formatSize`, which give every row the same number of decimals. Spread them on `OrderBookLadder` or pass them to `useOrderBookLadder`.
-- `<OrderBookLadder view layout="stacked" />` puts the asks above the bids. `children` replace the spread between them. The default is `layout="columns"`.
+- `<OrderBookLadder view={view} layout="stacked" />` puts the asks above the bids. `children` replace the spread between them. The default is `layout="columns"`.
 - `onSelectLevel={({ side, price, size, total }) => ...}` makes the rows selectable. `side` is the side of the book, so `ask` is a price at which somebody sells. `price` is the text of the view, not of `formatPrice`, and with `grouping` it is the edge of the group.
 - `<DepthChart view={useOrderBook(book, { levels: 500 })} />` draws the total size between the midpoint and each price, and shows the numbers under a pointer or after an arrow key. The default of 20 levels covers only a tiny price range. `range={0.01}` is one percent to each side. It takes the same `formatPrice`, `formatSize`, `labels`, `className` and `style` as the ladder.
 - `groupingSteps(view)` from `depthbook` returns steps for `grouping` that suit the market, as text, finest first. It works as a selector: `useOrderBook(book, { levels: 500 }, groupingSteps)`. Do not invent steps, because 0.5 means nothing on a coin that costs 0.00001.
-- `labels={{ bids: "Geld", asks: "Brief", ... }}` replaces words, `className` and `style` go to the outer element, and `style` also takes variables such as `"--db-bid"`. There is no theme prop: the colors follow the `color-scheme` of the page.
+- `labels={{ bids: "Geld", asks: "Brief", ... }}` replaces words, `className` and `style` go to the outer element, and `style` also takes variables such as `"--db-bid"`. There is no theme prop: the colors follow the `color-scheme` of the page. Green and red look alike to some people. The [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md#depthbookreact) has a blue and an orange that do not.
 - For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
-
 - `depthbook/react/styles.css` puts the ladder into columns and adds colors and bars. Import it once in the app. Without it the ladder is plain text.
 
 ## An exchange of your own
@@ -212,10 +217,10 @@ export const acme = defineAdapter({
 ```
 
 - Levels are `[price, size]` as text, with the new size and not the difference. `"0"` removes the price.
-- `ping` is sent every 15 seconds while the book is live. Leave it out if the exchange does not need it.
+- `ping` is sent every 15 seconds while the book is live, and once after a snapshot over HTTP. Leave it out if the exchange does not need it.
 - If updates are counted one by one, leave out `prevSeq` and compare `delta.seq === previous + 1`.
-- A first snapshot from an HTTP address overlaps with the updates. The third argument of `sequence` is true until one of them has been applied. As long as it is, return `"drop"` if `delta.seq <= previous`, and accept an update that begins inside the snapshot.
-- Keep the state of a connection inside `connect`. The first of the recipes covers snapshots over HTTP, ranges, checksums and a limited depth, and has a test.
+- A first snapshot from an HTTP address overlaps with the updates. The third argument of `sequence` is true until one of them has been applied. As long as it is, return `"drop"` if `delta.seq <= previous`, and accept an update that begins inside the snapshot. The book is live after that update. If the exchange answers a `ping`, return `"confirmed"` from `parse` for the answer, and a quiet market does not have to wait for an update. The type of `parse` is then `Frame[] | "confirmed"`.
+- Keep the state of a connection inside `connect`. The first of the [recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#connect-your-own-exchange) has a complete adapter for a snapshot over HTTP, both with tests, and says what to do about checksums and a limited depth.
 
 ## Common mistakes
 
@@ -223,10 +228,10 @@ export const acme = defineAdapter({
 - Calling `readOrderBook` for every request or in a loop. Each call opens a connection, which takes a second or more. Keep one book, or use `streamOrderBook`.
 - Using the prices of a turn of `streamOrderBook` without looking at `error`. After a failure, `bids` and `asks` are empty.
 - `grouping: 0.5`. It is text: `grouping: "0.5"`.
-- Adding reconnect, sequence or checksum logic around the book. The book does all three. Listen to `error` and `resync` to tell the user.
+- Adding reconnect, sequence or checksum logic around the book. The book does all three. Show `status`, or listen to `error`, to tell the user.
 - Giving two hooks the same options. That opens two connections. Call `useOrderBookConnection` once and pass the book.
 - Calling `createOrderBook` inside a component. Use `useOrderBookConnection`.
-- Calling `createMockFeed`, `createTestMarket` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
+- Calling `createDemoMarket`, `createTestMarket` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
 - Using a formatted price as a React key. Use `row.key` or `row.price`.
 - Putting a click handler around or into the ladder to find out the price. Rows move and get replaced between press and release. Use `onSelectLevel`.
 - Creating an `Intl.NumberFormat` in every call of `formatPrice` or `formatSize`. Create it once, outside of the component.

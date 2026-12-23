@@ -1,5 +1,11 @@
 import { expect, spyOn, test } from "bun:test";
-import { BookError, createOrderBook, type OrderBookOptions } from "depthbook";
+import {
+  BookError,
+  createOrderBook,
+  type Feed,
+  type Frame,
+  type OrderBookOptions,
+} from "depthbook";
 import { binance } from "depthbook/binance";
 import { bybit } from "depthbook/bybit";
 import { coinbase } from "depthbook/coinbase";
@@ -57,6 +63,146 @@ for (const [market, answer, message] of unknown)
     expect(book.getSnapshot().status.state).toBe("connecting");
     expect(sockets).toHaveLength(2);
     book.close();
+  });
+
+test("a book stops if its adapter has a mistake, and says which", async () => {
+  const sum = { ...frame(1), checksum: 5 };
+  const change = { ...frame(1), kind: "delta" } as const;
+  const make = (feed: Partial<Feed>, net = network()) =>
+    session(
+      {
+        adapter: { ...adapter, connect: () => ({ url: "test", parse: () => [], ...feed }) },
+        symbol: "X",
+      },
+      net,
+    );
+  const inFrames = make({ parse: () => [sum] });
+  inFrames.book.start();
+  inFrames.open(0);
+  inFrames.send(0, "anything");
+  const inSnapshot = make(
+    { snapshot: { url: "test", parse: () => change } },
+    network(() => Promise.resolve({})),
+  );
+  inSnapshot.book.start();
+  inSnapshot.open(0);
+  await Promise.resolve();
+  const errorOf = ({ book }: ReturnType<typeof session>) => {
+    const { status } = book.getSnapshot();
+    return "error" in status && [status.state, status.error.code, status.error.message];
+  };
+  expect(errorOf(inFrames)).toEqual(["error", "rejected", "test X: The adapter has no `checksum`"]);
+  expect(errorOf(inSnapshot)).toEqual([
+    "error",
+    "rejected",
+    "test X: The adapter has made no snapshot of the answer",
+  ]);
+});
+
+test("a frame that an adapter has built wrongly is quoted", () => {
+  const right = { kind: "snapshot", seq: 7, ts: 1, bids: [["9", "1"]], asks: [["11", "1"]] };
+  for (const [part, quote] of [
+    [{ seq: "7" }, '"seq":"7"'],
+    [{ seq: 7n }, '"seq":"7n"'],
+    [{ ts: "1" }, '"ts":"1"'],
+    [{ asks: undefined }, '"bids":[["9","1"]]}'],
+    [{ bids: [{ price: "9", size: "1" }] }, '"bids":[{"price":"9","size":"1"}]'],
+    [{ bids: [[9, 1]] }, '"bids":[[9,1]]'],
+  ] as const) {
+    const wrong = { ...right, ...part } as unknown as Frame;
+    const { book, open, send } = session({
+      adapter: { ...adapter, connect: () => ({ url: "test", parse: () => [wrong] }) },
+      symbol: "X",
+    });
+    book.start();
+    open(0);
+    send(0, "anything");
+    const { status } = book.getSnapshot();
+    expect(status).toMatchObject({ state: "resyncing", error: { code: "invalid" } });
+    expect("error" in status && status.error.message).toContain(quote);
+  }
+});
+
+test("a frame that cannot be printed is an invalid one all the same", () => {
+  const circular: Record<string, unknown> = { ...frame(1), ts: NaN };
+  circular.self = circular;
+  const secretive = {
+    ...frame(1),
+    ts: NaN,
+    toJSON() {
+      throw new BookError("rejected", "No");
+    },
+  };
+  for (const wrong of [circular, secretive]) {
+    const { book, open, send } = session({
+      adapter: {
+        ...adapter,
+        connect: () => ({ url: "test", parse: () => [wrong as unknown as Frame] }),
+      },
+      symbol: "X",
+    });
+    book.start();
+    open(0);
+    send(0, "anything");
+    expect(book.getSnapshot().status).toMatchObject({
+      state: "resyncing",
+      error: { code: "invalid", message: "test X: Invalid seq 1, firstSeq 1 or ts NaN" },
+    });
+  }
+});
+
+test("an adapter that has forgotten to return something gets the message back", () => {
+  const { book, open, send } = session({
+    adapter: {
+      ...adapter,
+      connect: () => ({ url: "test", parse: () => undefined as unknown as Frame[] }),
+    },
+    symbol: "X",
+  });
+  book.start();
+  open(0);
+  send(0, { channel: "trades" });
+  const { status } = book.getSnapshot();
+  expect(status).toMatchObject({ state: "resyncing", error: { code: "invalid" } });
+  expect("error" in status && status.error.message).toEndWith(' in {"channel":"trades"}');
+});
+
+for (const later of ["an update", undefined])
+  test(`a book stops if its adapter makes ${later ?? "nothing"} of a later answer`, async () => {
+    let answers = 0;
+    const snapshot = {
+      url: "test",
+      limit: 3,
+      parse(): Frame {
+        if (answers++) return (later && frame(4)) as Frame;
+        const bids = ["9", "8", "7"].map((price) => [price, "1"] as const);
+        return { ...frame(1), kind: "snapshot", bids };
+      },
+    };
+    const { book, open, send, advance } = session(
+      {
+        adapter: {
+          ...adapter,
+          connect: () => ({ url: "test", snapshot, parse: (text) => [JSON.parse(text) as Frame] }),
+        },
+        symbol: "X",
+      },
+      network(() => Promise.resolve({})),
+    );
+    book.start();
+    open(0);
+    await Promise.resolve();
+    send(0, frame(2));
+    expect(book.getSnapshot().status.state).toBe("live");
+    advance(15);
+    // Only one of three bids is left, so the book asks again.
+    send(0, frame(3, { bids: ["9", "8"].map((price) => [price, "0"] as const) }));
+    await Promise.resolve();
+    expect(answers).toBe(2);
+    expect(book.getSnapshot().status).toMatchObject({
+      state: "error",
+      error: { code: "rejected" },
+    });
   });
 
 test("a book without an error listener logs that it gave up", () => {
@@ -189,7 +335,7 @@ test("a Binance pair with a Chinese name is encoded in both addresses", () => {
   const feed = binance.connect("币安人生USDT");
   expect(new URL(feed.url).pathname).toBe(`/ws/${encodeURIComponent("币安人生")}usdt@depth@100ms`);
   expect(new URL(feed.snapshot!.url).searchParams.get("symbol")).toBe("币安人生USDT");
-  expect(feed.parse('{"result":["币安人生usdt@depth@100ms"],"id":1}')).toEqual([]);
+  expect(feed.parse('{"result":["币安人生usdt@depth@100ms"],"id":1}')).toBe("confirmed");
 });
 
 test("Binance's error answers are understood when a fetch just passes them on", async () => {
@@ -242,10 +388,11 @@ test("anything can be thrown, even what has no text form", () => {
     expect(book.getView().bids).toHaveLength(1);
     send(0, frame(2));
     expect(book.getView().bids).toEqual([]);
-    expect(book.getSnapshot().status).toMatchObject({
-      state: "resyncing",
-      error: { code: "transport", message: "test X: Unknown error" },
-    });
+    const { status } = book.getSnapshot();
+    expect(status).toMatchObject({ state: "resyncing", error: { code: "invalid" } });
+    expect("error" in status && status.error.message).toStartWith(
+      'test X: Unknown error in {"seq":2,',
+    );
     book.close();
   }
 });

@@ -15,14 +15,15 @@ export interface OrderBookOptions<S extends string = string, O extends object = 
   readonly symbol: NoInfer<S>;
   /** Settings of this exchange, such as snapshot depth. */
   readonly adapterOptions?: NoInfer<O> | undefined;
-  /** Raw levels per side that a view may use, counted before grouping. All by default. */
+  /** Raw levels per side that a view may use, counted before grouping. All by default.
+   * @deprecated Use the `levels` of `getView`, or the depth of the adapter. Goes in 1.0.0. */
   readonly depthLimit?: number | undefined;
   /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
   readonly staleMs?: number | undefined;
-  /** Fixed delay between notifications in milliseconds. One per display frame by default. A new
-   * status does not wait for it. */
+  /** Shortest time between two notifications in milliseconds. Without it, there is one per display
+   * frame. A new status does not wait for it. */
   readonly intervalMs?: number | undefined;
   /** Replacement for the network, for tests and proxies. */
   readonly transport?: Transport | undefined;
@@ -41,7 +42,7 @@ export interface OrderBookOptions<S extends string = string, O extends object = 
 export interface OrderBook {
   /** Connect, and stay in sync until `close`. Does nothing while the book is running. If the
    * connection fails, the error arrives after this has returned, so listeners that you add next
-   * still hear it. */
+   * still hear it. Only a transport of your own can be faster, such as that of a test market. */
   readonly start: () => void;
   /** Disconnect and clear the book. `start` opens it again. */
   readonly close: () => void;
@@ -102,14 +103,15 @@ export interface OrderBookView {
  * const width = `${(100 * row.total) / view.maxTotal}%`;
  */
 export interface PriceLevel {
-  /** Price text from the exchange, or the bucket boundary when the view is grouped. */
+  /** Price text from the exchange, or the edge of the group when the view is grouped. */
   readonly price: string;
   /** Size at this price in the base asset. Grouped sizes are summed exactly. */
   readonly size: string;
   /** Sizes added up from the best price to this row. A number, for display only. */
   readonly total: number;
 }
-/** Everything about the book except its prices. The same object until something changes.
+/** Everything about the book except its prices. The same object until something changes. It is not
+ * the snapshot that an exchange sends.
  * @example
  * const { status, updates } = book.getSnapshot();
  * console.log(status.state, `${updates} updates so far`);
@@ -117,18 +119,18 @@ export interface PriceLevel {
 export interface BookSnapshot {
   /** Goes up by one on every change, including status changes. */
   readonly version: number;
-  /** Current phase. Check for `live` before you read prices. */
+  /** Where the book is. Check for `live` before you read prices. */
   readonly status: SyncStatus;
-  /** Sequence of the last accepted message. Null until there is one, and again when the book
-   * loses its connection or is closed. It can fall while the book stays live, for example on
-   * Coinbase and Kraken, which count per connection. */
+  /** Sequence of the last message, or null unless the book is live. It can fall while the book
+   * stays live, for example on Coinbase and Kraken, which count per connection. */
   readonly seq: number | null;
-  /** Exchange time of the last accepted message in Unix milliseconds. Null when `seq` is.
+  /** Exchange time of the last message in Unix milliseconds, or null unless the book is live.
    * Binance sends no time with a snapshot, so right after one this is when it arrived. When the
    * book changes to another connection, this can fall, because the last message of the old one may
    * have been a heartbeat. */
   readonly ts: number | null;
-  /** Snapshots and updates accepted since the book was created, across all connections. */
+  /** Snapshots and updates that have gone into the book since it was created, across all
+   * connections. */
   readonly updates: number;
   /** `verified` when the last message carried a checksum and the book matched it. */
   readonly checksum: "verified" | "unavailable";
@@ -136,55 +138,66 @@ export interface BookSnapshot {
 /** Where the book is in its life. Only a `live` book has prices.
  *
  * - `idle`: created, not started.
- * - `connecting`: the socket is opening.
- * - `buffering`, `snapshot`, `replaying`: the socket is open, the snapshot is on its way, and
- *   the updates that arrived meanwhile are being applied to it.
+ * - `connecting`: started, and not complete yet.
  * - `live`: in sync.
- * - `stale`, `error`: the connection failed. After a `rejected` error the book stays in `error`.
- * - `resyncing`: waiting before the next connection.
+ * - `resyncing`: something went wrong, and the book is on its way back. It stays in this state,
+ *   with the last error, until it is live again.
+ * - `error`: stopped, because the exchange or the adapter has refused. `start` tries again.
  * - `closed`: ended by `close`.
  * @example
- * if (status.state === "resyncing") console.log(`Retrying in ${status.delay} ms`);
+ * function describe(status: SyncStatus) {
+ *   switch (status.state) {
+ *     case "live":
+ *       return "In sync";
+ *     case "resyncing":
+ *       return `Reconnecting: ${status.error.message}`;
+ *     case "error":
+ *       return `Stopped: ${status.error.message}`;
+ *     default:
+ *       return "No prices yet";
+ *   }
+ * }
  */
 export type SyncStatus =
   | { readonly state: "idle" }
   | { readonly state: "connecting" }
-  | { readonly state: "buffering" }
-  | { readonly state: "snapshot" }
-  | { readonly state: "replaying" }
   | { readonly state: "live" }
-  | { readonly state: "closed" }
-  | { readonly state: "stale"; readonly error: BookError }
-  | { readonly state: "error"; readonly error: BookError }
   | {
       readonly state: "resyncing";
-      /** What ended the previous connection. */
+      /** What went wrong last. */
       readonly error: BookError;
-      /** Attempts since the book was last live, starting at 1. */
+      /** Failures since the book was last live, so the first one is 1. */
       readonly attempt: number;
-      /** Milliseconds until the next connection. */
-      readonly delay: number;
-    };
+      /** Milliseconds between this failure and the next attempt. It does not count down. */
+      readonly delayMs: number;
+      /** @deprecated Use `delayMs`. Goes in 1.0.0. */
+      readonly delay?: number | undefined;
+    }
+  | { readonly state: "error"; readonly error: BookError }
+  | { readonly state: "closed" };
 /** Events and what their listeners receive. `update` arrives at most once per display frame or
  * `intervalMs`, the others at once.
  * @example
- * book.on("resync", ({ attempt, delay }) => console.log(`Attempt ${attempt} in ${delay} ms`));
+ * book.on("status", (status) => {
+ *   if (status.state === "resyncing") console.log(`Next attempt in ${status.delayMs} ms`);
+ * });
  */
 export interface BookEvents {
-  /** Every change of phase. */
+  /** Every change of the status. */
   readonly status: SyncStatus;
-  /** Everything that interrupts the book, including what will be retried, and every other
-   * listener that throws. */
+  /** Everything that interrupts the book, including what will be retried, and what a listener of
+   * another event has thrown. If nobody listens, that and a refusal are logged. */
   readonly error: BookError;
   /** The latest snapshot after one or more changes, at most once per display frame or
    * `intervalMs`. */
   readonly update: BookSnapshot;
-  /** A retry was scheduled. */
+  /** The status after a failure that will be retried.
+   * @deprecated Listen to `status` and look for `resyncing`. Goes in 1.0.0. */
   readonly resync: Extract<SyncStatus, { state: "resyncing" }>;
 }
-/** The error given to `error` listeners and carried by a failed status. The message starts with
- * the exchange and the market. Adapters throw it too, with the code `rejected` when a retry
- * cannot help.
+/** The error given to `error` listeners and carried by the status after a failure. The message
+ * starts with the exchange and the market. Adapters throw it too, with the code `rejected` when a
+ * retry cannot help. In JSON it has its code and message.
  * @example
  * book.on("error", (error) => {
  *   if (error.code === "rejected") alert(error.message);
@@ -206,8 +219,13 @@ export class BookError extends Error {
     this.code = code;
     this.retryAfterMs = options.retryAfterMs ?? 0;
   }
+  /** What `JSON.stringify` writes. Without this, the message of an error would be missing. */
+  toJSON(): Pick<BookError, "name" | "code" | "message" | "retryAfterMs"> {
+    return { ...this, message: this.message };
+  }
 }
-/** Why a connection or an update failed.
+/** Why a connection or an update failed. A later version can add a code, so give a `switch` a
+ * `default`.
  *
  * - `gap`: an update is missing, repeated or out of order, or the price has moved past the last
  *   level that the book knows.
@@ -215,9 +233,9 @@ export class BookError extends Error {
  * - `transport`: the socket, the snapshot request or the exchange itself failed.
  * - `stale`: nothing usable arrived within `staleMs`.
  * - `invalid`: a message or a price cannot be read safely.
- * - `rejected`: the exchange refuses this symbol, the adapter refuses these options, or this
- *   runtime lacks something the book needs. The book stops until you call `start()` again.
- *   Every other failed connection is retried.
+ * - `rejected`: the exchange refuses this symbol, the adapter refuses these options or has a
+ *   mistake, or this runtime lacks something the book needs. The book stops until you call
+ *   `start()` again. Every other failed connection is retried.
  * - `listener`: one of your listeners threw. The book keeps running.
  * - `timeout`: `readOrderBook` got no prices in time. A book never has this code.
  * @example
@@ -245,12 +263,8 @@ export interface Adapter<S extends string = string, O extends object = object> {
   /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
-   * compared with the `checksum` of a frame. While this runs, `getView` does not show the
-   * levels that are being checked. */
+   * compared with the `checksum` of a frame. Nobody sees prices before they have passed. */
   readonly checksum?: ((bids: readonly Level[], asks: readonly Level[]) => number) | undefined;
-  /** Removed in 0.6.0, and named here so that TypeScript finds an adapter that still has it.
-   * @deprecated Return it from `connect` as `depth`. */
-  readonly feedDepth?: never;
 }
 /** The protocol of one connection. `connect` returns a new one every time, so it can hold state.
  * @example
@@ -265,17 +279,22 @@ export interface Feed {
   /** Text to send every 15 seconds while the book is live, or every half `staleMs` if that is
    * shorter. The wait begins with the first message after the last ping, so a ping that is
    * followed by silence is not repeated. It is also sent once after a REST snapshot that no
-   * update has joined yet, so that a quiet market does not have to wait for a change. */
+   * update has joined yet. If `parse` returns `"confirmed"` for the answer, a quiet market does
+   * not have to wait for a change. */
   readonly ping?: string | undefined;
-  /** Turn one message into frames. Return an empty array for heartbeats, pongs and
-   * acknowledgements: they show that the exchange still answers. Return `"closing"` when it
-   * announces that it will close this connection. The book opens the next one within 25 seconds
-   * and stays live. Throw a `BookError` with the code `rejected` when the exchange refuses the
-   * symbol for good. */
-  readonly parse: (text: string) => readonly Frame[] | "closing";
+  /** Turn one message into frames. The book shows all of them at once or, if one does not fit,
+   * none. Return an empty array for heartbeats, pongs and acknowledgements: they show that the
+   * exchange still answers. Throw a `BookError` with the code `rejected` when the exchange
+   * refuses the symbol for good.
+   *
+   * Two answers have a name. `"closing"` announces that the exchange will close this connection.
+   * The book opens the next one within 25 seconds and stays live. `"confirmed"` is the answer to
+   * a `ping` that proves the subscription. If it arrives after a REST snapshot and before any
+   * update, the snapshot is complete. */
+  readonly parse: (text: string) => readonly Frame[] | "closing" | "confirmed";
   /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
-   * when an update joins the snapshot, or when a message without frames shows that none was
-   * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
+   * when an update joins the snapshot, or when `parse` returns `"confirmed"`. HTTP 400 and 404
+   * count as `rejected` when the built-in fetch gets them. */
   readonly snapshot?: SnapshotRequest | undefined;
   /** Levels per side that the exchange keeps up to date, if it does not send all of them. */
   readonly depth?: number | undefined;
@@ -325,7 +344,7 @@ export interface Frame {
   readonly seq: number;
   /** Sequence this frame follows, for exchanges that link updates. */
   readonly prevSeq?: number | undefined;
-  /** First sequence of a range, for exchanges that batch updates. */
+  /** First sequence of a range, a nonnegative safe integer, for exchanges that batch updates. */
   readonly firstSeq?: number | undefined;
   /** Exchange time in Unix milliseconds, or `Date.now()` if the exchange sends none. */
   readonly ts: number;

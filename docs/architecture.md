@@ -6,30 +6,28 @@ With every message, depthbook checks whether anything is missing, as far as the 
 
 ## Life of a connection
 
-| State        | What it means                                                                           | What comes next                          |
-| ------------ | --------------------------------------------------------------------------------------- | ---------------------------------------- |
-| `idle`       | Created                                                                                 | `connecting`, after `start`              |
-| `connecting` | The socket is opening                                                                   | `buffering`                              |
-| `buffering`  | The socket has just opened                                                              | `snapshot`                               |
-| `snapshot`   | Waiting for the snapshot. If it had to be requested, updates are kept until it is there | `replaying`                              |
-| `replaying`  | The snapshot is here, and the updates are being joined to it                            | `live`, once nothing is missing          |
-| `live`       | In sync, the only state with prices                                                     | `stale` or `error`, when something fails |
-| `stale`      | The exchange was silent for too long                                                    | `resyncing`                              |
-| `error`      | Anything else went wrong                                                                | `resyncing`, but not after `rejected`    |
-| `resyncing`  | Waiting before the next attempt                                                         | `connecting`                             |
-| `closed`     | Ended by `close`                                                                        | `connecting`, after `start`              |
+| State        | What it means                                              | What comes next                                             |
+| ------------ | ---------------------------------------------------------- | ----------------------------------------------------------- |
+| `idle`       | Created                                                    | `connecting`, after `start`                                 |
+| `connecting` | Started, and not complete yet                              | `live`, or `resyncing` if the attempt fails                 |
+| `live`       | In sync, the only state with prices                        | `resyncing`, when something fails                           |
+| `resyncing`  | Something failed, and the book is trying to get back       | `live`, or `resyncing` again with the error of this attempt |
+| `error`      | The exchange, the adapter or the runtime does not allow it | `connecting`, after `start`                                 |
+| `closed`     | Ended by `close`                                           | `connecting`, after `start`                                 |
 
-An attempt can fail in every state from `connecting` to `live`, and `close` works in all states.
+`connecting`, `live` and `resyncing` turn into `error` when an attempt is refused, and `close` works in all states. `resyncing` lasts from the failure until the book is live again and keeps the last error all that time, so nobody has to remember it to show it.
 
-Opening the socket, receiving the snapshot and joining the updates to it each get `staleMs`, 30 seconds by default. The error says which of them took too long. Up to 4,096 updates are kept while a snapshot is on its way.
+Behind these states, an attempt has three steps: opening the socket, receiving the snapshot and joining the updates to it. Each step gets `staleMs`, 30 seconds by default, and the error says which of them took too long. Up to 4,096 updates are kept while a snapshot is on its way.
+
+One message of an exchange can contain several changes, and each of them can turn out not to fit. So the book publishes a message as a whole, after its last change has passed. Whoever reads the book while it does that, for example in the `checksum` of an adapter, gets no prices.
 
 When a connection fails, the book first drops its prices and then closes the socket, cancels the request and stops the timers. The next attempt comes after a random delay of 250 to 500 ms. Both limits double with each failure, up to 15 and 30 seconds, and go back to the start once the book has been live. Whatever an old connection still delivers is ignored.
 
 Binance can refuse a snapshot for a while and name the time in a `Retry-After` header. If it refuses because of too many requests and names none, the book assumes a minute. The book plans no other request before that is over, and a retry adds its usual delay. Only the first attempt after `close` and `start` does not wait for it. Web pages cannot read that header, because Binance does not release it to other sites, so there it is the minute, if they can read the refusal at all.
 
-One timer per connection checks every deadline except the ping, which has its own. The deadlines go by the time of day, and the timer looks at them every five seconds at least, because timers stand still while a computer sleeps. After a sleep that was longer than `staleMs`, the old prices are gone after about five seconds, or a minute in a hidden tab, where browsers slow timers down. If the connection has survived and a message arrives before that, the book goes on with it. The wait for the next attempt goes by the time of day too, so time that was slept through counts.
+One timer per connection checks every deadline except the ping, which has its own. The deadlines go by the time of day, and the timer looks at them at least once every five seconds, because timers stand still while a computer sleeps. After a sleep that was longer than `staleMs`, the old prices are gone after about five seconds, or a minute in a hidden tab, where browsers slow timers down. If the connection has survived and a message arrives before that, the book goes on with it. The wait for the next attempt goes by the time of day too, so time that was slept through counts.
 
-A failure with the code `rejected` is different: the exchange has refused the symbol, the adapter has refused the options, or the runtime lacks something. Asking again would only repeat the answer, so the book stays in `error` until you call `start`.
+A failure with the code `rejected` is different: the exchange has refused the symbol, the adapter has refused the options or has a mistake, or the runtime lacks something. Asking again would only repeat the answer, so the book stops in `error` until you call `start`.
 
 ## Changing connections without a gap
 
@@ -38,7 +36,7 @@ Some connections end for a reason that is known in advance:
 - Binance closes every connection after 24 hours. The book opens the next one after 80 to 90 percent of that time, at a random moment, so that books which were opened together do not all leave together.
 - Binance and OKX announce when a server is about to stop. The book opens the next connection at a random moment within 25 seconds, because every other client of that server has got the same message.
 
-In both cases a second connection synchronizes out of sight. If the exchange has just asked for a pause, that comes first. It takes over once it has caught up with the first, which is closed only then. Meanwhile the status stays `live`, and no price leaves the screen. If the exchange closes the first connection before the second is ready, the book reconnects as after any other failure. The second connection never takes the book back in time: its last change has to be at least as recent as that of the first. If the second connection fails, the first one goes on, and the book tries again after a few seconds, then after twice as long each time. Once that wait reaches `staleMs`, a failure counts like a failed check of a quiet market: three of them without a change in between start the book over. Only `rejected` ends both connections at once, because the exchange would refuse every other one too.
+In both cases a second connection synchronizes out of sight. If the exchange has just asked for a pause, it waits for the end of that. It takes over once it has caught up with the first connection, and only then is the first one closed. Meanwhile the status stays `live`, and no price leaves the screen. If the exchange closes the first connection before the second is ready, the book reconnects as after any other failure. The second connection never takes the book back in time. On Binance, its last number has to be at least as high as that of the first. On the other exchanges, its last change has to be at least as recent. Two changes can have the same time, and then both books have to be equal, level by level. If the second connection fails, the first one goes on, and the book tries again after a few seconds, then after twice as long each time. Once that wait reaches `staleMs`, a failure counts like a failed check of a quiet market: three of them without a change in between start the book over. Only `rejected` ends both connections at once, because the exchange would refuse every other one too.
 
 ## Quiet markets
 
@@ -52,11 +50,11 @@ First, every connection has a sign of life that does not depend on trading:
 | OKX, Bybit       | The answer to a ping, sent every 15 seconds                     |
 | Coinbase, Kraken | A heartbeat, which both send on their own about once per second |
 
-Once the book is live, any readable message counts as a sign of life. If none arrives for `staleMs`, the connection has failed. The 15 seconds begin with the first message after the last question. A question that started the wait for the next one would make a chain of timers, and browsers slow those down to one per minute in a hidden tab.
+Once the book is live, any readable message counts as a sign of life. If none arrives for `staleMs`, the connection has failed. The 15 seconds are counted from the first message after the last question, not from the question. If every question started the timer for the next one, the timers would form a chain, and in a hidden tab browsers run such a chain only once per minute.
 
 Second, if the exchange keeps answering but no level has changed for `staleMs`, the book opens a second connection and synchronizes it out of sight. When that one is complete it takes over, and the status stays `live`. If a level changes on the first connection in the meantime, the subscription evidently works and the second one is closed. Every check doubles the wait for the next one, up to 16 times `staleMs`, and every change shortens it by one percent. So a market that changes once a minute is checked about once an hour.
 
-The first two checks that fail in a row change nothing. A second connection whose server lags behind the first cannot take over, and counts as failed after `staleMs`. After the third one the book starts over, because nobody can tell whether its prices still hold. That is also how a browser notices that Binance has delisted a pair. Everywhere else the check gets the code `rejected`, and the book stops at once.
+A check fails if the second connection breaks, or if it has not caught up with the first within `staleMs`, for example because its server lags. Two failed checks in a row change nothing. After the third the book starts over, because nobody can tell whether its prices still hold. In a browser, this is the only way to learn that Binance has delisted a pair, because a web page cannot read the refusal. In Node.js and Bun, and on the other four exchanges, the second connection is refused with `rejected`, and the book stops at once.
 
 ## Rules per exchange
 
@@ -68,6 +66,8 @@ The first two checks that fail in a row change nothing. A second connection whos
 | Kraken v2               | First message                     | The checksum matches                                  | Best 10 asks and bids, every time |
 | Bybit v5 spot           | First message, and any time later | Its number is higher, and no side has too many levels | None                              |
 
+A later snapshot replaces the whole book, whatever was missing before it. If both its number and its time are lower than those of the book, it is an old one that was sent again, and the book connects again.
+
 ### Binance
 
 1. Open the `@depth` stream and keep its updates while `/api/v3/depth` loads. Its `lastUpdateId` is `L`.
@@ -75,7 +75,7 @@ The first two checks that fail in a row change nothing. A second connection whos
 3. The first update that is left has to cover `L + 1`. Its sizes are absolute, so an overlap does no harm.
 4. Every later update has to start exactly one after the end of the previous one.
 
-On a quiet pair, the update of step 3 can take minutes. So the book asks for the list of subscriptions as soon as it has the snapshot. If the answer arrives before such an update, the stream has sent nothing that the snapshot lacks, and the book is live. The first update still has to pass step 3 whenever it comes, which also catches a snapshot that was out of date.
+On a quiet pair, the update of step 3 can take minutes. So the book asks for the list of subscriptions as soon as it has the snapshot. If the answer arrives before such an update, the stream has sent nothing that the snapshot lacks, and the book is live. Only this answer proves it, not any message without changes. The first update still has to pass step 3 whenever it comes, which also catches a snapshot that was out of date.
 
 An update that breaks a rule starts a new connection. That includes one that repeats what is already known: a new snapshot costs less than a wrong guess.
 
@@ -123,15 +123,19 @@ Grouping uses integer arithmetic on the decimal text. A bid moves down to the ne
 
 Totals, spread, midpoint and imbalance are JavaScript numbers. They are made for charts and labels, not for accounting. Spread and midpoint are calculated from the decimal text. Totals are rounded to the last decimal that the sizes need, because 0.1 + 0.2 would otherwise be 0.30000000000000004. That works for up to 15 digits, counted down to that decimal. A longer total keeps the usual error of floating point.
 
-`depthLimit` restricts what a view can use, not what is stored. The levels behind it are kept, because the next one moves up when a price in front disappears.
-
 ## Speed
 
 Each side has a sorted array of prices and a map with the text of each level. Changing a size is one write to the map. A new or removed price is found by binary search and shifts the array. Reading 20 levels takes 20 steps, and a grouped view visits every level in its groups. [What a book costs](benchmarks.md) has measured numbers.
 
 A view is built when somebody asks for it and kept until the next change, so many readers with the same options share one.
 
-`getSnapshot` and `getView` are current after every message. Listeners of `update` are called once per display frame, or once per `intervalMs`, and read the latest state, so nobody works through a backlog. `status`, `error` and `resync` arrive at once. If a connection cannot even be opened, they arrive right after `start()` has returned, so you can still add a listener then. A new status also brings the next `update` forward to the next frame, because prices that are gone must not stay on screen for the rest of `intervalMs`. If a listener closes or restarts the book, the listeners after it are not told about the state that is already gone. A message that a listener brings forward waits until the current one is done. A hidden tab has no display frames, so there `update` listeners wait until it is visible again, unless you set `intervalMs`. The book itself keeps up.
+`getSnapshot` and `getView` are current after every message. Listeners of `update` are called once per display frame, or once per `intervalMs`, and read the latest state, so nobody works through a backlog. Without such a listener the book asks for no frames and sets no timer for them. A new status brings the next `update` forward to the next frame, because prices that are gone must not stay on screen for the rest of `intervalMs`.
+
+`status` and `error` arrive at once. If a connection cannot even be opened, they arrive right after `start()` has returned, so you can still add a listener then.
+
+A listener can close or restart the book. The listeners after it are then not told about the state that is already gone. If a listener makes the socket deliver another message, that one waits until everybody has heard of the current one.
+
+A hidden tab has no display frames, so there `update` listeners wait until it is visible again, unless you set `intervalMs`. The book itself keeps up. `streamOrderBook` uses a timer of 16 ms instead of frames, because a loop that writes a log should not stop when somebody switches to another tab. Browsers slow this timer down to about once per second there.
 
 ## What the tests show
 

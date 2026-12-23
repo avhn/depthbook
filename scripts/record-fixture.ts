@@ -56,7 +56,7 @@ async function record(name: string, feed: Feed) {
     try {
       const text = String(event.data);
       const frames = feed.parse(text);
-      if (frames === "closing") return;
+      if (typeof frames === "string") return;
       // Kraken checksums include trailing zeros from JSON number tokens. Never reserialize.
       if (name.startsWith("kraken-")) {
         if (frames.length) messages.push(text);

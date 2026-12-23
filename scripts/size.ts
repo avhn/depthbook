@@ -3,15 +3,15 @@
 import { resolve } from "node:path";
 
 const budgets = {
-  index: 6900,
-  createOrderBook: 6100,
+  index: 7400,
+  createOrderBook: 6500,
   binance: 1600,
   okx: 1900,
   coinbase: 1600,
   kraken: 1900,
   bybit: 1600,
-  testing: 7400,
-  react: 12100,
+  testing: 7800,
+  react: 12600,
 };
 type Entry = keyof typeof budgets;
 

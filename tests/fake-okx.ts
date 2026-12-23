@@ -2,6 +2,7 @@
 // command line. The variable OKX says how the exchange behaves, in one word or more:
 // - quiet: one snapshot and nothing else
 // - steady: a change every 10 ms
+// - timed: the same, and it writes to stderr when something is printed, in milliseconds
 // - busy: the same, but the third change is lost on the first connection
 // - deep: more text than fits into a pipe
 // - sellers: nobody wants to buy
@@ -28,6 +29,14 @@ const book = {
   ],
 };
 
+if (mode.includes("timed")) {
+  const { stdout, stderr } = process;
+  const write = stdout.write.bind(stdout) as (...rest: unknown[]) => boolean;
+  stdout.write = (...rest: unknown[]) => {
+    stderr.write(`${performance.now()}\n`);
+    return write(...rest);
+  };
+}
 if (mode === "sellers" || mode === "empty") book.bids = [];
 if (mode === "empty") book.asks = [];
 if (mode === "cheap") {

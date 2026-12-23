@@ -11,6 +11,11 @@ afterEach(() => {
   for (const [name, descriptor] of natives) Object.defineProperty(globalThis, name, descriptor);
 });
 
+/** Only the host, because the rest of an address can hold a key. */
+function requestFailed(reason: string) {
+  return `Binance BTCUSDT: Snapshot request to data-api.binance.vision failed: ${reason}`;
+}
+
 /** Stand in for the browser's own WebSocket and fetch until the test ends. */
 function stubBrowser() {
   const browser = {
@@ -125,7 +130,7 @@ for (const [name, answer, state, code, message] of [
     if (message.startsWith("Failed")) expect(errors[0]?.cause).toBeInstanceOf(TypeError);
     expect(book.getSnapshot().status).toMatchObject({
       state,
-      error: { code, message: `Binance BTCUSDT: Snapshot request failed: ${message}` },
+      error: { code, message: requestFailed(message) },
     });
     book.close();
   });
@@ -146,7 +151,7 @@ test("an error that a request of your own throws stays the cause", async () => {
   await settle();
   expect(errors).toHaveLength(1);
   expect(errors[0]).toMatchObject({ code: "transport", retryAfterMs: 5000 });
-  expect(errors[0]?.message).toBe("Binance BTCUSDT: Snapshot request failed: Bad gateway");
+  expect(errors[0]?.message).toBe(requestFailed("Bad gateway"));
   expect(errors[0]?.cause).toBeInstanceOf(ProxyError);
   book.close();
 });
@@ -167,7 +172,10 @@ test("the reason of a native close event reaches the error", () => {
     sockets[0]!.onclose?.(event);
     expect(book.getSnapshot().status).toMatchObject({
       state: "resyncing",
-      error: { code: "transport", message: `OKX BTC-USDT: Socket closed${detail}` },
+      error: {
+        code: "transport",
+        message: `OKX BTC-USDT: Connection to ws.okx.com closed${detail}`,
+      },
     });
     book.close();
   }

@@ -1,12 +1,12 @@
 import { expect, spyOn, test, type Mock } from "bun:test";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { serve } from "../examples/recipes/server.js";
 
 /** A simulated market that counts how often its connections were closed. */
 function market() {
-  const feed = createMockFeed({ random: () => 0.5 });
+  const feed = createDemoMarket({ random: () => 0.5 });
   feed.setRate(100);
   const closed: Mock<() => void>[] = [];
   const transport = {
@@ -21,7 +21,7 @@ function market() {
 }
 
 test("a server answers from one book, and says when it has no prices", async () => {
-  const { options, injectGap, closes } = market();
+  const { options, dropUpdate, closes } = market();
   const { promise: failure, resolve } = Promise.withResolvers<unknown>();
   const log = spyOn(console, "warn").mockImplementation(resolve);
   const server = serve(options, 0);
@@ -39,8 +39,8 @@ test("a server answers from one book, and says when it has no prices", async () 
     const sides = Object.values(body).filter(Array.isArray);
     expect(sides.map((rows) => rows.length)).toEqual([10, 10]);
 
-    injectGap();
-    expect(await failure).toMatch(/^Simulated MOCK: Update \d+ does not follow \d+$/);
+    dropUpdate();
+    expect(await failure).toMatch(/^Simulated DEMO: Update \d+ does not follow \d+$/);
     expect(closes()).toEqual([1]);
     expect(await answer()).toEqual({ status: 503, body: { error: "Not in sync" } });
     while ((await answer()).status === 503) await Bun.sleep(20);

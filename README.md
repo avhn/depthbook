@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 6.8 kB gzip" src="https://img.shields.io/badge/core-6.8%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 7.4 kB gzip" src="https://img.shields.io/badge/core-7.4%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -18,7 +18,7 @@ An exchange sends its order book as one snapshot followed by a stream of changes
 
 <a href="https://avhn.github.io/depthbook/"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/market-depth.png" alt="The same order book twice. On the left it is in sync and shows a depth chart above ten bids and asks. On the right an update is missing: a line says which one, and all prices are gone."></picture></a>
 
-Try both in the [demo](https://avhn.github.io/depthbook/). It starts with a simulated market and can lose an update on purpose, also from a real exchange.
+The [demo](https://avhn.github.io/depthbook/) shows both. It starts with a simulated market, and a button loses one update on purpose. That works with the real exchanges too, except for Bybit.
 
 ## Install
 
@@ -26,7 +26,7 @@ Try both in the [demo](https://avhn.github.io/depthbook/). It starts with a simu
 npm install depthbook
 ```
 
-ES modules with types. `require` works too, from Node.js 22.12 on, and in TypeScript with `"module": "nodenext"`. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
+ES modules with types. `require` works too, from Node.js 22.12 on, and in TypeScript from 5.8 on with `"module": "nodenext"`. To run the examples below in a new Node.js project, name the files `.mjs` or run `npm pkg set type=module` first. React 18 or newer is optional and needed only for `depthbook/react`.
 
 ## Quick start
 
@@ -48,6 +48,8 @@ Binance BTCUSDT  2026-12-23 04:27:21 UTC
   47159.19  0.00077  1.30573
   47159.18  0.00030  1.30603
 ```
+
+With `--json` it prints one object per line: `exchange`, `symbol`, `ts`, `error` and all that [`getView`](docs/api.md#orderbookview) returns. `--help` lists the options and the exit codes.
 
 Read the best prices once in a script:
 
@@ -73,7 +75,7 @@ for await (const { error, bids, asks } of streamOrderBook({ adapter: okx, symbol
 }
 ```
 
-There is a turn whenever the book has changed, at most once per display frame, or every 16 ms outside of a browser. With `intervalMs: 1000` next to the symbol, it is once per second. A failure, and the first prices after it, do not wait for that.
+The body of the loop runs after a change, at most once every 16 ms. With `intervalMs: 1000` next to the symbol, it runs at most once per second. A failure and the first prices after it come without that wait.
 
 In React, a hook connects when the component mounts and disconnects when it unmounts:
 
@@ -114,13 +116,13 @@ Any other feed needs a function that returns its address and one that reads its 
 
 ## When something goes wrong
 
-| What happens                                             | What the book does                                                                        |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| An update is missing, or a checksum does not match       | Hides its prices, reconnects and starts from a new snapshot                               |
-| The connection breaks, or nothing arrives for 30 seconds | The same, waiting up to 30 seconds, or longer if the exchange asks for it                 |
-| The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live` |
-| The exchange is about to close the connection            | Opens the next one first and changes over without hiding a price                          |
-| The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. `start()` tries again            |
+| What happens                                             | What the book does                                                                                                           |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| An update is missing, or a checksum does not match       | Hides its prices, reconnects and starts from a new snapshot                                                                  |
+| The connection breaks, or nothing arrives for 30 seconds | The same. It tries again within half a second, then waits longer each time, up to 30 seconds or as long as the exchange asks |
+| The market is quiet, but the exchange still answers      | Checks itself against a second connection, which takes over while the status stays `live`                                    |
+| The exchange is about to close the connection            | Opens the next one first and changes over without hiding a price                                                             |
+| The exchange does not know the symbol                    | Stops with the error code `rejected` and does not retry. `start()` tries again                                               |
 
 Whatever interrupts the book also reaches the `error` event, with a code to branch on and a message that names the market:
 
@@ -132,9 +134,9 @@ rejected   Bybit NOPEUSDT: Invalid symbol :[orderbook.50.NOPEUSDT]
 
 A loop over `streamOrderBook` throws `rejected` and goes on after every other error.
 
-In a browser, an unknown Binance symbol is an exception. Binance does not let web pages read its answer, so the error is `transport`, the message says that the symbol may be wrong, and the book keeps trying.
+One case is different: in a browser, an unknown Binance symbol is not `rejected`. Binance does not let web pages read its answer, so the error is `transport`, the message says that the symbol may be wrong, and the book keeps trying.
 
-The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is: `connecting`, `live`, `resyncing` with the reason and the delay, and so on. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns it into a sentence.
+The [API reference](docs/api.md#errorcode) lists all codes. For your users, `getSnapshot().status` says where the book is. Once started, a book is `connecting`, `live` or `resyncing`, which keeps the reason until the book is live again. `error` means that the exchange has refused and the book has stopped. [This recipe](docs/recipes.md#tell-people-what-is-wrong) turns that into a sentence.
 
 ## Reading the book
 
@@ -154,9 +156,11 @@ book.subscribe(() => {
 book.start();
 ```
 
-`getView` returns bids and asks with the best price first, their running totals, the spread, the midpoint and the imbalance between the sides. Both sides are empty while the book is not `live`. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one. A last group that the book knows only in part is left out.
+A bid is an offer to buy and an ask an offer to sell. The highest bid and the lowest ask are the best ones, and the spread is what lies between them. `size` is how much is offered at a price, and `total` adds up the sizes from the best price to that one.
 
-Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. `book.close()` disconnects and empties the book, and `start()` opens it again.
+`getView` returns bids and asks with the best price first, the spread, the midpoint and the imbalance between the sides. Both sides are empty while the book is not `live`. A grouped bid is rounded down and an ask up, so a grouped price never looks better than the real one. A last group that the book knows only in part is left out.
+
+Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. `getSnapshot` returns everything but the prices, such as the status and the time of the last message. `book.close()` disconnects and empties the book, and `start()` opens it again.
 
 `book.subscribe(listener)` calls your function after a change, at most once per display frame, however many messages arrive. The demo can measure what that saves. In one run in headless Chrome, with 2,000 updates per second, a chart and a ladder with 50 levels per side:
 
@@ -193,7 +197,7 @@ The hooks need no DOM, so they work in React Native too. `useOrderBook` and `use
 />
 ```
 
-With `onSelectLevel`, people can select a row with a mouse, a finger or the keyboard. Prices keep moving meanwhile, so you get the level that was under the pointer when the press began, not the one that has taken its place. [This recipe](docs/recipes.md#select-a-price) fills in a form with it.
+With `onSelectLevel`, people can select a row with a mouse, a finger or the keyboard. Prices keep moving meanwhile, so you get the level that was under the pointer when the press began, not the one that has taken its place. With the keyboard, the list follows the chosen price when rows come and go above it. [This recipe](docs/recipes.md#select-a-price) fills in a form with the price.
 
 The chart shows the total size between the midpoint and each price:
 
@@ -207,7 +211,7 @@ Point at a price to read it, touch it or use the arrow keys. Ask for a few hundr
 
 `groupingSteps(view)` finds steps for `grouping` that suit a market, for a menu like the one in [this recipe](docs/recipes.md#choose-the-grouping).
 
-The colors follow the `color-scheme` of your page. [CSS variables](docs/api.md#depthbookreact) change them, and `labels` changes the words.
+The colors follow the `color-scheme` of your page. [CSS variables](docs/api.md#depthbookreact) change them, for example to a blue and an orange that color-blind people can tell apart. `labels` changes the words.
 
 ## Testing without a network
 
@@ -223,7 +227,7 @@ act(() => market.recover());
 
 There is nothing to wait for: when a call returns, every book on the market has changed. [This recipe](docs/recipes.md#test-without-a-network) has the component and complete tests.
 
-`createMockFeed()` simulates a market that moves by itself, for a demo or while you work on the design. `createReplay()` plays back recorded messages, to test [an adapter of your own](docs/recipes.md#connect-your-own-exchange).
+`createDemoMarket()` simulates a market that moves by itself, for a demo or while you work on the design. `createReplay()` plays back recorded messages, to test [an adapter of your own](docs/recipes.md#connect-your-own-exchange).
 
 ## Size
 
@@ -231,18 +235,18 @@ Minified and gzipped, without React:
 
 | Import                                  |          Size |
 | --------------------------------------- | ------------: |
-| `depthbook`                             |        6.8 kB |
+| `depthbook`                             |        7.4 kB |
 | One exchange                            | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core   |       12.0 kB |
-| `depthbook/testing`, including the core |        7.3 kB |
+| `depthbook/react`, including the core   |       12.6 kB |
+| `depthbook/testing`, including the core |        7.8 kB |
 
-With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.
+With a bundler, an app that imports only `createOrderBook` gets 6.5 kB. CI fails when an import exceeds its budget or the size stated here.
 
 ## Compatibility
 
 | Runtime      | Notes                                                                                                                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browsers     | ES2022 with BigInt, WebSocket and fetch. Tested in Chrome.                                                                                                                                   |
+| Browsers     | ES2022 with BigInt, WebSocket and fetch. CI runs the demo in Chrome, Firefox and WebKit, the engine of Safari.                                                                               |
 | Node.js      | 22 or newer, which has WebSocket built in. CI runs the package on 22, 24 and 26.                                                                                                             |
 | Bun          | 1.5.0 runs the tests.                                                                                                                                                                        |
 | React        | 18 or newer. The tests run on both 18 and 19.                                                                                                                                                |

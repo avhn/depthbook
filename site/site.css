@@ -121,7 +121,7 @@ h2 {
 
 .demo {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
   gap: 48px;
   margin-top: 32px;
 }

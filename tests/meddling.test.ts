@@ -82,8 +82,9 @@ test("a book survives whatever its callbacks do", async () => {
           if (data) socket.onmessage?.({ data });
         }
 
-        // Until a checksum has been compared, a book can be live and still show nothing.
-        let isVerifying = false;
+        // A live book shows nothing while it applies a message, because the rest of it can still
+        // prove a loss. This is the version of the book when it last read one.
+        let readingAt = -1;
 
         // Whoever speaks last wins, also when one call happens inside another.
         let wanted = false;
@@ -103,7 +104,7 @@ test("a book survives whatever its callbacks do", async () => {
           try {
             if (chance(40)) deliver(net.sockets.at(-1 - (roll() % 2)));
             if (chance(20)) time.advance(roll());
-            if (chance(20)) screen.advance(16);
+            if (chance(20)) screen.advance(chance(50) ? 16 : 5001);
             if (chance(40)) close();
             if (chance(40)) start();
           } catch (error) {
@@ -153,8 +154,9 @@ test("a book survives whatever its callbacks do", async () => {
                 subscribe: ["log in", "subscribe"],
                 parse: (text: string) =>
                   answer(() => {
+                    readingAt = book.getSnapshot().version;
                     if (text === "closing") return text;
-                    return text === "pong" ? [] : (JSON.parse(text) as Frame[]);
+                    return text === "pong" ? "confirmed" : (JSON.parse(text) as Frame[]);
                   }),
                 ...(hasRest && {
                   snapshot: {
@@ -174,10 +176,7 @@ test("a book survives whatever its callbacks do", async () => {
             },
             checksum() {
               if (!wanted) problems.push("Asked for a checksum after closing");
-              const before = isVerifying;
-              isVerifying = true;
               meddle();
-              isVerifying = before;
               return 1;
             },
           }),
@@ -249,6 +248,8 @@ test("a book survives whatever its callbacks do", async () => {
               problems.push("The same update twice");
             }
             heard[index] = snapshot;
+            const isBlank = !book.getView().bids.length;
+            if (isBlank && snapshot.status.state === "live") problems.push("Told too early");
             meddle();
           });
           for (const event of ["status", "resync"] as const) {
@@ -269,12 +270,13 @@ test("a book survives whatever its callbacks do", async () => {
         // was at its sequence number and never goes back, and any other shows nothing.
         let newest = 0;
         function check() {
-          const { status, seq } = book.getSnapshot();
+          const { status, seq, ts, version } = book.getSnapshot();
           const isLive = status.state === "live";
           const { bids } = book.getView();
+          if (!isLive && (seq ?? ts) !== null) problems.push(`${status.state} at ${seq}`);
           const shown = Number(bids[0]?.size ?? 0);
           const right = isLive ? history[seq ?? -1] : 0;
-          if (isVerifying && !shown) return;
+          if (isLive && !shown && version === readingAt) return;
           if (shown !== right) problems.push(`${status.state} at ${seq}: ${shown}, not ${right}`);
           if (isLive && bids.length !== deeper(seq!).length + 1) problems.push("A wrong level");
           if (isLive && shown < newest) problems.push(`Went back from ${newest} to ${shown}`);
@@ -282,6 +284,7 @@ test("a book survives whatever its callbacks do", async () => {
         }
         // True once a call has returned.
         function checkSettled() {
+          readingAt = -1;
           check();
           expect(problems).toEqual([]);
           expect(screen.tasks.size).toBeLessThanOrEqual(intervalMs ? 2 : 1);
@@ -292,11 +295,11 @@ test("a book survives whatever its callbacks do", async () => {
             expect([connections, time.tasks.size]).toEqual([0, 0]);
             return;
           }
-          expect(["idle", "closed", "error", "stale"]).not.toContain(state);
-          if (refusal && state === "connecting") return;
-          const [fewest, most] = state === "resyncing" ? [0, 0] : [1, state === "live" ? 2 : 1];
-          expect(connections).toBeGreaterThanOrEqual(fewest);
-          expect(connections).toBeLessThanOrEqual(most);
+          expect(["idle", "closed", "error"]).not.toContain(state);
+          if (refusal && state !== "live") return;
+          // Between two attempts there is none, and a live book can have a second one.
+          expect(connections).toBeGreaterThanOrEqual(state === "resyncing" ? 0 : 1);
+          expect(connections).toBeLessThanOrEqual(state === "live" ? 2 : 1);
           // Something always comes next, a deadline or another attempt.
           expect(time.tasks.size).toBeGreaterThan(0);
         }
@@ -335,7 +338,7 @@ test("a book survives whatever its callbacks do", async () => {
           const action = roll();
           if (refusal && chance(50)) await Promise.resolve();
           else if (!wanted && chance(50)) start();
-          else if (status.state === "resyncing" && chance(50)) time.advance(status.delay);
+          else if (status.state === "resyncing" && chance(50)) time.advance(status.delayMs);
           else if (action < 1) close();
           else if (action < 2) skew += (roll() - 50) * 10;
           else if (action < 21) time.advance(roll() / 2);

@@ -68,6 +68,7 @@ export async function readOrderBook<S extends string, O extends object = Record<
   { timeoutMs = 10000, signal, ...view }: ReadOptions = {},
 ): Promise<OrderBookReading> {
   const { adapter, symbol, scheduler = defaults } = options;
+  const market = `${adapter.name} ${symbol}: `;
   positive(timeoutMs, "timeoutMs");
   const book = createOrderBook(options);
   // Refuse a wrong view before anything is connected.
@@ -81,10 +82,9 @@ export async function readOrderBook<S extends string, O extends object = Record<
       abort = () => reject(signal!.reason as Error);
       signal?.addEventListener("abort", abort);
       const expire = () => {
-        const reason = failure ? `. ${failure.message}` : "";
-        const message = `${adapter.name} ${symbol}: No prices in ${timeoutMs} ms${reason}`;
+        const reason = failure ? `. ${failure.message.replace(market, "")}` : "";
         reject(
-          new BookError("timeout", message, {
+          new BookError("timeout", `${market}No prices in ${timeoutMs} ms${reason}`, {
             ...(failure && { cause: failure }),
             retryAfterMs: failure?.retryAfterMs,
           }),
@@ -112,11 +112,12 @@ export async function readOrderBook<S extends string, O extends object = Record<
  * disconnects when the loop ends, for whatever reason.
  *
  * Every turn gets the newest state. What changes while the loop is busy is combined into the
- * next turn, so nothing piles up. A loop that waits is woken for new prices at most once per
- * display frame (16 ms outside of a browser) or `intervalMs`, and for a failure at once. That
- * turn has no prices, and its `error` says why. The loop goes on as soon as the book is back. Of
- * all failures, only `rejected` is thrown. To hear about every failure, even one that is over
- * before the loop asks again, use the `error` event of `createOrderBook`.
+ * next turn, so nothing piles up. A loop that waits is woken for new prices every 16 ms at most,
+ * or every `intervalMs`, and for a failure at once. That turn has no prices, and its `error` says
+ * why. The loop goes on with the next frame after the book is back, or after `intervalMs` in a
+ * hidden tab, which draws no frames. Of all failures, only `rejected` is thrown. To hear about
+ * every failure, even one that is over before the loop asks again, use the `error` event of
+ * `createOrderBook`.
  * @example
  * const market = { adapter: kraken, symbol: "BTC/USD", intervalMs: 1000 } as const;
  * for await (const { error, bids, asks } of streamOrderBook(market, { levels: 1 })) {
@@ -128,21 +129,29 @@ export function streamOrderBook<S extends string, O extends object = Record<stri
   options: OrderBookOptions<S, O>,
   { signal, ...view }: StreamOptions = {},
 ): AsyncIterable<StreamedOrderBook> {
+  // A hidden tab draws no frames, but its timers go on.
+  const { intervalMs = 16 } = options;
+  const create = () => createOrderBook({ ...options, intervalMs });
   // Refuse wrong options here and not when the loop begins.
-  createOrderBook(options).getView(view);
+  create().getView(view);
 
   function follow(): AsyncIterator<StreamedOrderBook, void> {
-    const book = createOrderBook(options);
+    const book = create();
     let failure: BookError | undefined;
     let seen = -1;
     let isNew = false;
     let isOver = false;
     let wake = () => {};
 
+    function look() {
+      isNew = true;
+      wake();
+    }
     function stop() {
       if (isOver) return;
       isOver = true;
       signal?.removeEventListener("abort", stop);
+      book.off("update", look);
       book.close();
       wake();
     }
@@ -150,11 +159,7 @@ export function streamOrderBook<S extends string, O extends object = Record<stri
     async function* turns(): AsyncGenerator<StreamedOrderBook, void> {
       signal?.throwIfAborted();
       signal?.addEventListener("abort", stop);
-      const look = () => {
-        isNew = true;
-        wake();
-      };
-      // A hidden tab draws no frames, so the failure itself has to wake the loop.
+      // The failure itself wakes the loop, because it must not wait for the interval.
       book.on("error", (error) => {
         failure = error;
         look();

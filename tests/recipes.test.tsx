@@ -20,7 +20,7 @@ test("shows no price while an update is missing", () => {
   render(<BestAsk market={market.options} />);
   act(() => market.fail("gap"));
   expect(screen.getByText("No price")).toBeDefined();
-  expect(screen.getByText("Connection lost. Next attempt in 1 s.")).toBeDefined();
+  expect(screen.getByText("Connection lost. Reconnecting, attempt 1.")).toBeDefined();
   act(() => market.recover());
   expect(screen.getByText("101")).toBeDefined();
 });

@@ -1,11 +1,11 @@
 import { useMemo, useRef, useState, type MouseEvent, type ReactElement } from "react";
 import { usedPlacesOf } from "./book.js";
-import { fixed, plain, type LadderFormat } from "./format.js";
+import { fixed, plain, translate, type LadderFormat } from "./format.js";
 import { isActiveElement, type BookStyle, type LadderLevel } from "./ladder.js";
 import type { OrderBookView } from "./types.js";
 
-/** The words in a chart. Where a ladder has the same word, it has the same name, so one object can
- * serve both.
+/** The words in a chart. Those that you leave out stay English. Where a ladder has the same word,
+ * it has the same name, so one object can serve both.
  * @example
  * const german: DepthChartLabels = {
  *   chart: "Markttiefe",
@@ -20,23 +20,23 @@ import type { OrderBookView } from "./types.js";
  */
 export interface DepthChartLabels {
   /** What the chart is, for screen readers. */
-  readonly chart: string;
+  readonly chart?: string | undefined;
   /** Name of the bids, for screen readers. */
-  readonly bids: string;
+  readonly bids?: string | undefined;
   /** Name of the asks, for screen readers. */
-  readonly asks: string;
+  readonly asks?: string | undefined;
   /** What stands before the price under the pointer. */
-  readonly price: string;
+  readonly price?: string | undefined;
   /** What stands before the cumulative size at that price. */
-  readonly total: string;
+  readonly total?: string | undefined;
   /** What stands before the midpoint. */
-  readonly mid: string;
+  readonly mid?: string | undefined;
   /** What stands before the spread. */
-  readonly spread: string;
+  readonly spread?: string | undefined;
   /** What stands before the largest total, which is at the top of the chart. */
-  readonly max: string;
+  readonly max?: string | undefined;
 }
-const english: DepthChartLabels = {
+const english = {
   chart: "Market depth",
   bids: "Bids",
   asks: "Asks",
@@ -63,7 +63,7 @@ export interface DepthChartProps extends LadderFormat {
    * range does, the curve ends there too. */
   readonly range?: number | undefined;
   /** Words to use instead of the English ones. */
-  readonly labels?: Partial<DepthChartLabels> | undefined;
+  readonly labels?: DepthChartLabels | undefined;
   /** Another class for the outer element, next to `db-chart`. */
   readonly className?: string | undefined;
   /** Styles for the outer element. */
@@ -185,8 +185,8 @@ const line = {
 /** The total size between the midpoint and each price, with the midpoint in the middle.
  *
  * Point at a price to read it: the last level up to there, the total, and the distance from the
- * midpoint. A click, a tap or the arrow keys choose a place that stays until something else gets
- * the focus. The numbers follow the market, and are gone while the book has no prices. Screen
+ * midpoint. A click, a finger that leaves the screen or the arrow keys choose a place that stays
+ * until something else gets the focus. The numbers follow the market, and are gone while the book has no prices. Screen
  * readers get a summary, and the level after a key.
  * @example
  * const view = useOrderBook(book, { levels: 500 });
@@ -214,7 +214,7 @@ export function DepthChart({
   const [speech, setSpeech] = useState<Speech>();
 
   // The distance needs no word.
-  const words = { ...english, ...labels, distance: "" };
+  const words = { ...translate(english, labels), distance: "" };
   const quote: Fact[] = [
     ["mid", view.mid === null ? "-" : formatPrice(plain(view.mid))],
     ["spread", view.spread === null ? "-" : formatPrice(plain(view.spread))],
@@ -383,7 +383,7 @@ export function DepthChart({
           style={{
             position: "absolute",
             inset: 0,
-            outline: speech?.isByKey ? "2px solid var(--db-focus-color, currentColor)" : undefined,
+            outline: speech?.isByKey ? "2px solid var(--_db-focus-color, currentColor)" : undefined,
             outlineOffset: -2,
           }}
         >

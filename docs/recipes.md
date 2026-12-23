@@ -1,6 +1,6 @@
 # Recipes
 
-Every block below is a file from the repository, and CI compiles all of them. The [API reference](api.md) explains the names they use.
+Every block with a file name above it is a file from the repository, and CI compiles all of them. The [API reference](api.md) explains the names they use.
 
 ## Connect your own exchange
 
@@ -54,18 +54,74 @@ export const acme = defineAdapter({
 
 Leave out what your exchange does not need, and add what it does:
 
-| If the exchange                              | Then                                                                                                                                                                                  |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| counts its updates one by one                | leave out `prevSeq`, and let `sequence` compare `delta.seq === previous + 1`                                                                                                          |
-| sends one update for a range of numbers      | give the frame the first one as `firstSeq` and the last one as `seq`, and let `sequence` compare `delta.firstSeq === previous + 1`                                                    |
-| has the first snapshot at an HTTP address    | add `snapshot` next to `url`, with that address and a function that reads the answer, and write `sequence` [like this](api.md#sequence), because the answer overlaps with the updates |
-| sends a checksum                             | give it to the frame as `checksum`, and add a function `checksum` next to `sequence`                                                                                                  |
-| keeps only the best levels up to date        | add `depth` next to `url`, with their number                                                                                                                                          |
-| closes every connection after a certain time | add `lifetimeMs` next to `url`, so that the book changes over before that                                                                                                             |
+| If the exchange                              | Then                                                                                                                               |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| counts its updates one by one                | leave out `prevSeq`, and let `sequence` compare `delta.seq === previous + 1`                                                       |
+| sends one update for a range of numbers      | give the frame the first one as `firstSeq` and the last one as `seq`, and let `sequence` compare `delta.firstSeq === previous + 1` |
+| has the first snapshot at an HTTP address    | see the second adapter below                                                                                                       |
+| sends a checksum                             | give it to the frame as `checksum`, and add a function `checksum` next to `sequence`                                               |
+| keeps only the best levels up to date        | add `depth` next to `url`, with their number                                                                                       |
+| closes every connection after a certain time | add `lifetimeMs` next to `url`, so that the book changes over before that                                                          |
+
+If the snapshot has to be requested, it overlaps with the updates that arrive in the meantime. This adapter says how to join them. The number `limit` tells the book that there may be more levels than it has got:
+
+[examples/recipes/snapshot.ts](https://github.com/avhn/depthbook/blob/main/examples/recipes/snapshot.ts)
+
+```ts
+import { defineAdapter, type Frame, type Level } from "depthbook";
+
+interface Sides {
+  readonly time: number;
+  readonly bids: readonly Level[];
+  readonly asks: readonly Level[];
+}
+// {"id":7,"time":1766500000100,"bids":[["10.02","2"]],"asks":[["10.05","1"]]}
+interface Snapshot extends Sides {
+  readonly id: number;
+}
+// {"from":6,"to":9,"time":1766500000123,"bids":[["10.02","0"]],"asks":[]}
+interface Update extends Sides {
+  readonly from: number;
+  readonly to: number;
+}
+
+export const globex = defineAdapter({
+  name: "Globex",
+  connect: (symbol: `${string}_${string}`) => ({
+    url: `wss://globex.example/updates/${symbol}`,
+    ping: "ping",
+    // Requested as soon as the socket is open. Updates wait until it is there.
+    snapshot: {
+      url: `https://globex.example/book/${symbol}?levels=500`,
+      limit: 500,
+      parse(json): Frame {
+        const { id: seq, time: ts, bids, asks } = json as Snapshot;
+        return { kind: "snapshot", seq, ts, bids, asks };
+      },
+    },
+    parse(text): Frame[] | "confirmed" {
+      // Asked right after the snapshot. No update came before the answer, so none is missing.
+      if (text === "pong") return "confirmed";
+      const { from: firstSeq, to: seq, time: ts, bids, asks } = JSON.parse(text) as Update;
+      return [{ kind: "delta", firstSeq, seq, ts, bids, asks }];
+    },
+  }),
+  // Without a first number, an update fits nowhere, because no comparison with NaN is true.
+  sequence(previous, { firstSeq = NaN, seq }, first) {
+    const next = previous + 1;
+    // The snapshot has some of the updates that waited, and the next one may begin inside of it.
+    if (first && seq < next) return "drop";
+    const follows = first ? firstSeq <= next : firstSeq === next;
+    return follows && seq >= next ? "apply" : "gap";
+  },
+});
+```
+
+The book is live when an update has joined the snapshot, or when `parse` returns `"confirmed"`. Without a ping that the exchange answers, a quiet market has to wait for its first update. If none comes within `staleMs`, the attempt fails with `stale`.
 
 [`Feed`](api.md#feed), [`Frame`](api.md#frame) and [`Adapter`](api.md#adapter) describe all of this. For the rules of the built-in exchanges, see the [architecture](architecture.md#rules-per-exchange).
 
-To test an adapter, record some messages and play them back with `createReplay`. If it asks for a snapshot over HTTP, pass the answer: `createReplay({ snapshot })`.
+To test an adapter, record some messages and play them back with `createReplay`. If it asks for a snapshot over HTTP, pass the answer, as in [this test](https://github.com/avhn/depthbook/blob/main/tests/globex.test.ts): `createReplay({ snapshot })`.
 
 [tests/acme.test.ts](https://github.com/avhn/depthbook/blob/main/tests/acme.test.ts)
 
@@ -154,7 +210,7 @@ export function Switcher() {
 
 ## Share one connection between components
 
-Call `useOrderBookConnection` in the closest common parent and pass the book down. The parent does not render when prices change, only the components that read them do. Each of them can ask for as many levels as it needs. On a server, do not keep a book in a module variable, because every request would share it.
+Call `useOrderBookConnection` in the closest common parent and pass the book down. The parent does not render when prices change, only the components that read them do. Each of them can ask for as many levels as it needs. If a server renders this component, do not keep the book in a module variable, because all visitors would share it. To share one on purpose, see [answering requests](#answer-requests-on-a-server).
 
 [examples/recipes/shared.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/shared.tsx)
 
@@ -236,7 +292,7 @@ export function Tickers() {
 
 ## Tell people what is wrong
 
-The status carries the error. While the book retries, its state is `resyncing`, with the reason and the delay. The delay does not count down. After a refusal the state stays `error`. Show the message then, because nothing more happens until somebody calls `start`. An unknown Binance symbol is retried in a browser, so there the message comes with `resyncing`.
+After a failure the state is `resyncing` until the book is live again, however many attempts that takes. The status has the last error, the number of failures since the book was last live and the wait before the next attempt. When the exchange refuses, the state is `error`. Show the message then, because nothing more happens until somebody calls `start`. A browser cannot tell that Binance does not know a symbol, so there such a book stays in `resyncing`.
 
 [examples/recipes/recovery.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/recovery.tsx)
 
@@ -249,7 +305,7 @@ function explain(status: SyncStatus) {
     case "live":
       return "Live";
     case "resyncing":
-      return `Connection lost. Next attempt in ${Math.ceil(status.delay / 1000)} s.`;
+      return `Connection lost. Reconnecting, attempt ${status.attempt}.`;
     case "error":
       return status.error.message;
     default:
@@ -268,7 +324,7 @@ export function Health({ book }: { book: OrderBook }) {
 }
 ```
 
-React can skip a state that ends right away. To log every interruption, use `book.on("error", listener)`.
+To log every failure, use `book.on("error", listener)`.
 
 ## Select a price
 
@@ -313,7 +369,7 @@ function Prices({ book, onSelect }: { book: OrderBook; onSelect: (price: string)
 
 ## Choose the grouping
 
-A step of 0.5 suits BTC and hides every price of a coin that costs 0.00001. `groupingSteps` looks at a market and returns the steps that fit its prices.
+A step of 0.5 suits BTC. On a coin that costs 0.00001, it leaves one row per side or none. `groupingSteps` looks at a market and returns the steps that fit its prices.
 
 [examples/recipes/grouping.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/grouping.tsx)
 
@@ -367,7 +423,7 @@ export function GroupedBid({ book }: { book: OrderBook }) {
 
 ## Use it in Next.js
 
-Hooks need a client component. A server component can pass it a symbol, but not a book or a function. The server renders an empty ladder, and the browser connects after hydration. CI compiles this file, but it has not been run in a Next.js app.
+Hooks need a client component. A server component can pass it a symbol, but not a book or a function. The server renders an empty ladder, and the browser connects after hydration. This file has run in an app with Next.js 16.5, and CI compiles it.
 
 [examples/recipes/client.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/client.tsx)
 
@@ -437,7 +493,7 @@ test("shows no price while an update is missing", () => {
   render(<BestAsk market={market.options} />);
   act(() => market.fail("gap"));
   expect(screen.getByText("No price")).toBeDefined();
-  expect(screen.getByText("Connection lost. Next attempt in 1 s.")).toBeDefined();
+  expect(screen.getByText("Connection lost. Reconnecting, attempt 1.")).toBeDefined();
   act(() => market.recover());
   expect(screen.getByText("101")).toBeDefined();
 });
@@ -465,7 +521,7 @@ Jest also has to be told how to read ES modules. Start it with `NODE_OPTIONS=--e
 transformIgnorePatterns: ["/node_modules/(?!depthbook/)"],
 ```
 
-`createMockFeed` from the same module moves by itself. That is good for a demo or while you work on the design, but its prices are random.
+`createDemoMarket` from the same module moves by itself. That is good for a demo or while you work on the design, but its prices are random.
 
 ## Answer requests on a server
 

@@ -69,7 +69,7 @@ test("prints JSON that a program can read", async () => {
   const { stdout, code } = await run("okx BTC-USDT --json --levels 1");
   expect(stdout.split("\n")).toHaveLength(2);
   expect(JSON.parse(stdout)).toEqual({
-    exchange: "OKX",
+    exchange: "okx",
     symbol: "BTC-USDT",
     ts: 1700000000000,
     bids: [{ price: "100.1", size: "2", total: 2 }],
@@ -93,9 +93,10 @@ test("prints everything, even if nobody reads it yet", async () => {
 });
 
 test("prints a market without buyers or anybody, and high and low prices in plain digits", async () => {
-  const [sellers, empty, deep, cheap] = await Promise.all([
+  const [sellers, empty, grouped, deep, cheap] = await Promise.all([
     run("okx BTC-USDT -l 1", "sellers"),
     run("okx BTC-USDT", "empty"),
+    run("okx BTC-USDT -g 5", "empty"),
     run("okx BTC-USDT -l 1 -t 1.005", "deep"),
     run("okx BTC-USDT", "cheap"),
   ]);
@@ -105,6 +106,8 @@ test("prints a market without buyers or anybody, and high and low prices in plai
     "",
   ]);
   expect(empty.stdout).toEndWith("\n\n  Price  Size  Total\n  spread none, midpoint none\n");
+  // There is nothing to group, so the step is not to blame.
+  expect(grouped).toEqual(empty);
   expect(deep.stdout).toContain("  spread 1, midpoint 47000.5\n");
   expect(cheap.stdout).toContain("  spread 0.0000001, midpoint 0.00000015\n");
 });
@@ -118,7 +121,7 @@ test("says so when a step is too large for the known levels", async () => {
     first(3, start("okx BTC-USDT -g 5000 --watch", "deep")),
   ]);
   const reason = "OKX BTC-USDT: No group of 5000 is complete. Use a smaller --grouping, or none.";
-  expect(once).toEqual({ stdout: "", stderr: `${reason}\n`, code: 1 });
+  expect(once).toEqual({ stdout: "", stderr: `${reason}\n`, code: 2 });
   expect(json).toEqual(once);
   // One side can still have a row: 47000 is a bid, and 47200 is twice 23600.
   expect(ask.stdout).toMatch(/^ {2}47200 .+\n {2}spread 1, midpoint 47000\.5\n$/m);
@@ -148,7 +151,7 @@ test("says why there are no prices, and nothing on stdout", async () => {
   expect(unknown).toEqual({
     stdout: "",
     stderr: "OKX BTCUSDT: 60018 No such market\nOKX writes its markets like BTC-USDT.\n",
-    code: 1,
+    code: 2,
   });
   expect(silent).toEqual({
     stdout: "",
@@ -160,8 +163,8 @@ test("says why there are no prices, and nothing on stdout", async () => {
 test("says in one line what went wrong, whatever the exchange has sent", async () => {
   const child = start("okx BTC-USDT --watch", "broken");
   const [lines, once] = await Promise.all([first(4, child), run("okx BTC-USDT -t 0.1", "broken")]);
-  const reason = "OKX BTC-USDT: 50001 <html> [2JOut of service";
-  expect(lines).toEqual(["OKX BTC-USDT", "", reason, ""]);
+  const reason = "50001 <html> [2JOut of service";
+  expect(lines).toEqual(["OKX BTC-USDT", "", `OKX BTC-USDT: ${reason}`, ""]);
   expect(once.stderr).toBe(`OKX BTC-USDT: No prices in 100 ms. ${reason}\n`);
   await child.exited;
 });
@@ -171,11 +174,11 @@ for (const [line, reason] of [
   ["okex BTC-USDT", 'Unknown exchange "okex" (binance, okx, coinbase, kraken, bybit)'],
   ["okx", "Which market? OKX writes them like BTC-USDT"],
   ["okx BTC-USDT ETH-USDT", 'Only one market at a time, not also "ETH-USDT"'],
-  ["okx BTC-USDT --levels ten", "levels must be a positive integer, got NaN"],
+  ["okx BTC-USDT --levels ten", '--levels takes a whole number above 0, not "ten"'],
   ["okx BTC-USDT --grouping x", 'Invalid grouping "x", use decimal text such as "0.5"'],
-  ["okx BTC-USDT --timeout 0", '--timeout takes a number of seconds, not "0"'],
-  ["okx BTC-USDT --timeout Infinity", '--timeout takes a number of seconds, not "Infinity"'],
-  ["okx BTC-USDT --watch --interval x", '--interval takes a number of seconds, not "x"'],
+  ["okx BTC-USDT --timeout 0", '--timeout takes seconds, 0.001 or more, not "0"'],
+  ["okx BTC-USDT --timeout Infinity", '--timeout takes seconds, 0.001 or more, not "Infinity"'],
+  ["okx BTC-USDT --watch --interval x", '--interval takes seconds, 0.001 or more, not "x"'],
   ["okx BTC-USDT --once", "Unknown option '--once'"],
 ] as const)
   test(`explains what is wrong with "${line}"`, async () => {
@@ -243,23 +246,18 @@ test("prints one picture after another into a file", async () => {
 });
 
 test("waits between two outputs, a tenth of a second if nobody says how long", async () => {
-  /** Milliseconds between the first and the fifth line. */
+  /** The shortest wait in milliseconds. A busy computer can only make one longer. */
   async function measure(interval: string) {
-    const child = start(`okx BTC-USDT --watch --json ${interval}`, "steady");
-    const times: number[] = [];
-    for await (const part of child.stdout as AsyncIterable<Uint8Array>) {
-      // A busy computer can deliver two lines at once.
-      for (const byte of part) if (byte === 10) times.push(performance.now());
-      if (times.length >= 5) break;
-    }
-    await child.exited;
-    return times[4]! - times[0]!;
+    const child = start(`okx BTC-USDT --watch --json ${interval}`, "steady timed");
+    await first(5, child);
+    // The process has taken the times itself. Here, several lines can arrive at once.
+    const times = (await textOf(child.stderr)).split("\n", 5).map(Number);
+    return Math.min(...times.slice(1).map((time, index) => time - times[index]!));
   }
   const [usual, slow] = await Promise.all([measure(""), measure("--interval 0.25")]);
-  // Four times 100 and 250 ms, with room for a busy computer.
-  expect(usual).toBeGreaterThan(200);
-  expect(slow).toBeGreaterThan(700);
-  expect(slow - usual).toBeGreaterThan(200);
+  expect(usual).toBeGreaterThan(95);
+  expect(usual).toBeLessThan(200);
+  expect(slow).toBeGreaterThan(245);
 });
 
 test("prints all rows once, however small the terminal is", async () => {

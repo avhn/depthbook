@@ -14,8 +14,8 @@ export function snippet({ exchange, symbol, grouping, isStacked, isSelecting }: 
   const name = exchange?.toLowerCase();
   const source = name
     ? `import { ${name} } from "depthbook/${name}";`
-    : `import { createMockFeed } from "depthbook/testing";`;
-  const market = name ? `{ adapter: ${name}, symbol: ${JSON.stringify(symbol)} }` : "feed.options";
+    : `import { createDemoMarket } from "depthbook/testing";`;
+  const market = name ? `{ adapter: ${name}, symbol: ${JSON.stringify(symbol)} }` : "demo.options";
   const props = ["view={view}"];
   if (isStacked) props.push('layout="stacked"');
   if (isSelecting) props.push("onSelectLevel={console.log}");
@@ -31,7 +31,7 @@ import {
   useOrderBook,
 } from "depthbook/react";
 import "depthbook/react/styles.css";
-${name ? "" : "\nconst feed = createMockFeed();\n"}
+${name ? "" : "\nconst demo = createDemoMarket();\n"}
 export function Market() {
   const view = useOrderBook(
     ${market},

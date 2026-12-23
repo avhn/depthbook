@@ -4,12 +4,12 @@ Everything you can import. This page is generated from the comments your editor 
 
 - `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`groupingSteps`](#groupingsteps), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
 - `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
-- `depthbook/okx`: [`okx`](#okx), [`okxChecksum`](#okxchecksum), [`OkxSymbol`](#okxsymbol)
+- `depthbook/okx`: [`okx`](#okx), [`OkxSymbol`](#okxsymbol)
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
 - `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
 - `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
-- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartLabels`](#depthchartlabels), [`DepthChartProps`](#depthchartprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
-- `depthbook/testing`: [`createTestMarket`](#createtestmarket), [`TestPrices`](#testprices), [`TestFailure`](#testfailure), [`TestMarket`](#testmarket), [`createReplay`](#createreplay), [`Replay`](#replay), [`ReplayOptions`](#replayoptions), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed), [`MockFeedOptions`](#mockfeedoptions)
+- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`OrderBookLadderProps`](#orderbookladderprops), [`DepthChart`](#depthchart), [`DepthChartLabels`](#depthchartlabels), [`DepthChartProps`](#depthchartprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
+- `depthbook/testing`: [`createTestMarket`](#createtestmarket), [`TestPrices`](#testprices), [`TestFailure`](#testfailure), [`TestMarket`](#testmarket), [`createReplay`](#createreplay), [`Replay`](#replay), [`ReplayOptions`](#replayoptions), [`createDemoMarket`](#createdemomarket), [`DemoMarket`](#demomarket), [`DemoMarketOptions`](#demomarketoptions)
 
 ## `depthbook`
 
@@ -82,7 +82,7 @@ console.log(bids[0]?.price, asks[0]?.price);
 
 Follow the order book of a market in a `for await` loop. It connects when the loop begins and disconnects when the loop ends, for whatever reason.
 
-Every turn gets the newest state. What changes while the loop is busy is combined into the next turn, so nothing piles up. A loop that waits is woken for new prices at most once per display frame (16 ms outside of a browser) or `intervalMs`, and for a failure at once. That turn has no prices, and its `error` says why. The loop goes on as soon as the book is back. Of all failures, only `rejected` is thrown. To hear about every failure, even one that is over before the loop asks again, use the `error` event of `createOrderBook`.
+Every turn gets the newest state. What changes while the loop is busy is combined into the next turn, so nothing piles up. A loop that waits is woken for new prices every 16 ms at most, or every `intervalMs`, and for a failure at once. That turn has no prices, and its `error` says why. The loop goes on with the next frame after the book is back, or after `intervalMs` in a hidden tab, which draws no frames. Of all failures, only `rejected` is thrown. To hear about every failure, even one that is over before the loop asks again, use the `error` event of `createOrderBook`.
 
 ```ts
 function streamOrderBook<S extends string, O extends object = Record<string, never>>(
@@ -205,14 +205,15 @@ interface OrderBookOptions<S extends string = string, O extends object = object>
   readonly symbol: NoInfer<S>;
   /** Settings of this exchange, such as snapshot depth. */
   readonly adapterOptions?: NoInfer<O>;
-  /** Raw levels per side that a view may use, counted before grouping. All by default. */
+  /** Raw levels per side that a view may use, counted before grouping. All by default.
+   * @deprecated Use the `levels` of `getView`, or the depth of the adapter. Goes in 1.0.0. */
   readonly depthLimit?: number;
   /** Longest silence in milliseconds before the book reconnects, 30000 by default. If the
    * exchange still answers but no level has changed for at least this long, the book stays live
    * and checks itself against a second connection. */
   readonly staleMs?: number;
-  /** Fixed delay between notifications in milliseconds. One per display frame by default. A new
-   * status does not wait for it. */
+  /** Shortest time between two notifications in milliseconds. Without it, there is one per display
+   * frame. A new status does not wait for it. */
   readonly intervalMs?: number;
   /** Replacement for the network, for tests and proxies. */
   readonly transport?: Transport;
@@ -238,7 +239,7 @@ One market's order book. You own the connection: `start` opens it and `close` en
 interface OrderBook {
   /** Connect, and stay in sync until `close`. Does nothing while the book is running. If the
    * connection fails, the error arrives after this has returned, so listeners that you add next
-   * still hear it. */
+   * still hear it. Only a transport of your own can be faster, such as that of a test market. */
   readonly start: () => void;
   /** Disconnect and clear the book. `start` opens it again. */
   readonly close: () => void;
@@ -328,7 +329,7 @@ One row of a view.
 
 ```ts
 interface PriceLevel {
-  /** Price text from the exchange, or the bucket boundary when the view is grouped. */
+  /** Price text from the exchange, or the edge of the group when the view is grouped. */
   readonly price: string;
   /** Size at this price in the base asset. Grouped sizes are summed exactly. */
   readonly size: string;
@@ -345,24 +346,24 @@ const width = `${(100 * row.total) / view.maxTotal}%`;
 
 ### `BookSnapshot`
 
-Everything about the book except its prices. The same object until something changes.
+Everything about the book except its prices. The same object until something changes. It is not the snapshot that an exchange sends.
 
 ```ts
 interface BookSnapshot {
   /** Goes up by one on every change, including status changes. */
   readonly version: number;
-  /** Current phase. Check for `live` before you read prices. */
+  /** Where the book is. Check for `live` before you read prices. */
   readonly status: SyncStatus;
-  /** Sequence of the last accepted message. Null until there is one, and again when the book
-   * loses its connection or is closed. It can fall while the book stays live, for example on
-   * Coinbase and Kraken, which count per connection. */
+  /** Sequence of the last message, or null unless the book is live. It can fall while the book
+   * stays live, for example on Coinbase and Kraken, which count per connection. */
   readonly seq: number | null;
-  /** Exchange time of the last accepted message in Unix milliseconds. Null when `seq` is.
+  /** Exchange time of the last message in Unix milliseconds, or null unless the book is live.
    * Binance sends no time with a snapshot, so right after one this is when it arrived. When the
    * book changes to another connection, this can fall, because the last message of the old one may
    * have been a heartbeat. */
   readonly ts: number | null;
-  /** Snapshots and updates accepted since the book was created, across all connections. */
+  /** Snapshots and updates that have gone into the book since it was created, across all
+   * connections. */
   readonly updates: number;
   /** `verified` when the last message carried a checksum and the book matched it. */
   readonly checksum: "verified" | "unavailable";
@@ -381,39 +382,47 @@ console.log(status.state, `${updates} updates so far`);
 Where the book is in its life. Only a `live` book has prices.
 
 - `idle`: created, not started.
-- `connecting`: the socket is opening.
-- `buffering`, `snapshot`, `replaying`: the socket is open, the snapshot is on its way, and the updates that arrived meanwhile are being applied to it.
+- `connecting`: started, and not complete yet.
 - `live`: in sync.
-- `stale`, `error`: the connection failed. After a `rejected` error the book stays in `error`.
-- `resyncing`: waiting before the next connection.
+- `resyncing`: something went wrong, and the book is on its way back. It stays in this state, with the last error, until it is live again.
+- `error`: stopped, because the exchange or the adapter has refused. `start` tries again.
 - `closed`: ended by `close`.
 
 ```ts
 type SyncStatus =
   | { readonly state: "idle" }
   | { readonly state: "connecting" }
-  | { readonly state: "buffering" }
-  | { readonly state: "snapshot" }
-  | { readonly state: "replaying" }
   | { readonly state: "live" }
-  | { readonly state: "closed" }
-  | { readonly state: "stale"; readonly error: BookError }
-  | { readonly state: "error"; readonly error: BookError }
   | {
       readonly state: "resyncing";
-      /** What ended the previous connection. */
+      /** What went wrong last. */
       readonly error: BookError;
-      /** Attempts since the book was last live, starting at 1. */
+      /** Failures since the book was last live, so the first one is 1. */
       readonly attempt: number;
-      /** Milliseconds until the next connection. */
-      readonly delay: number;
-    };
+      /** Milliseconds between this failure and the next attempt. It does not count down. */
+      readonly delayMs: number;
+      /** @deprecated Use `delayMs`. Goes in 1.0.0. */
+      readonly delay?: number | undefined;
+    }
+  | { readonly state: "error"; readonly error: BookError }
+  | { readonly state: "closed" };
 ```
 
 Example:
 
 ```ts
-if (status.state === "resyncing") console.log(`Retrying in ${status.delay} ms`);
+function describe(status: SyncStatus) {
+  switch (status.state) {
+    case "live":
+      return "In sync";
+    case "resyncing":
+      return `Reconnecting: ${status.error.message}`;
+    case "error":
+      return `Stopped: ${status.error.message}`;
+    default:
+      return "No prices yet";
+  }
+}
 ```
 
 ### `BookEvents`
@@ -422,15 +431,16 @@ Events and what their listeners receive. `update` arrives at most once per displ
 
 ```ts
 interface BookEvents {
-  /** Every change of phase. */
+  /** Every change of the status. */
   readonly status: SyncStatus;
-  /** Everything that interrupts the book, including what will be retried, and every other
-   * listener that throws. */
+  /** Everything that interrupts the book, including what will be retried, and what a listener of
+   * another event has thrown. If nobody listens, that and a refusal are logged. */
   readonly error: BookError;
   /** The latest snapshot after one or more changes, at most once per display frame or
    * `intervalMs`. */
   readonly update: BookSnapshot;
-  /** A retry was scheduled. */
+  /** The status after a failure that will be retried.
+   * @deprecated Listen to `status` and look for `resyncing`. Goes in 1.0.0. */
   readonly resync: Extract<SyncStatus, { state: "resyncing" }>;
 }
 ```
@@ -438,12 +448,14 @@ interface BookEvents {
 Example:
 
 ```ts
-book.on("resync", ({ attempt, delay }) => console.log(`Attempt ${attempt} in ${delay} ms`));
+book.on("status", (status) => {
+  if (status.state === "resyncing") console.log(`Next attempt in ${status.delayMs} ms`);
+});
 ```
 
 ### `BookError`
 
-The error given to `error` listeners and carried by a failed status. The message starts with the exchange and the market. Adapters throw it too, with the code `rejected` when a retry cannot help.
+The error given to `error` listeners and carried by the status after a failure. The message starts with the exchange and the market. Adapters throw it too, with the code `rejected` when a retry cannot help. In JSON it has its code and message.
 
 ```ts
 class BookError extends Error {
@@ -457,6 +469,8 @@ class BookError extends Error {
     message: string,
     options: ErrorOptions & { readonly retryAfterMs?: number | undefined } = {},
   );
+  /** What `JSON.stringify` writes. Without this, the message of an error would be missing. */
+  toJSON(): Pick<BookError, "name" | "code" | "message" | "retryAfterMs">;
 }
 ```
 
@@ -470,14 +484,14 @@ book.on("error", (error) => {
 
 ### `ErrorCode`
 
-Why a connection or an update failed.
+Why a connection or an update failed. A later version can add a code, so give a `switch` a `default`.
 
 - `gap`: an update is missing, repeated or out of order, or the price has moved past the last level that the book knows.
 - `checksum`: the book does not match the checksum the exchange sent.
 - `transport`: the socket, the snapshot request or the exchange itself failed.
 - `stale`: nothing usable arrived within `staleMs`.
 - `invalid`: a message or a price cannot be read safely.
-- `rejected`: the exchange refuses this symbol, the adapter refuses these options, or this runtime lacks something the book needs. The book stops until you call `start()` again. Every other failed connection is retried.
+- `rejected`: the exchange refuses this symbol, the adapter refuses these options or has a mistake, or this runtime lacks something the book needs. The book stops until you call `start()` again. Every other failed connection is retried.
 - `listener`: one of your listeners threw. The book keeps running.
 - `timeout`: `readOrderBook` got no prices in time. A book never has this code.
 
@@ -520,12 +534,8 @@ interface Adapter<S extends string = string, O extends object = object> {
   /** Decides whether an update may follow the last one. */
   readonly sequence: Sequence;
   /** Checksum of the raw book, given up to 25 levels per side with the best price first. It is
-   * compared with the `checksum` of a frame. While this runs, `getView` does not show the
-   * levels that are being checked. */
+   * compared with the `checksum` of a frame. Nobody sees prices before they have passed. */
   readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
-  /** Removed in 0.6.0, and named here so that TypeScript finds an adapter that still has it.
-   * @deprecated Return it from `connect` as `depth`. */
-  readonly feedDepth?: never;
 }
 ```
 
@@ -548,17 +558,22 @@ interface Feed {
   /** Text to send every 15 seconds while the book is live, or every half `staleMs` if that is
    * shorter. The wait begins with the first message after the last ping, so a ping that is
    * followed by silence is not repeated. It is also sent once after a REST snapshot that no
-   * update has joined yet, so that a quiet market does not have to wait for a change. */
+   * update has joined yet. If `parse` returns `"confirmed"` for the answer, a quiet market does
+   * not have to wait for a change. */
   readonly ping?: string;
-  /** Turn one message into frames. Return an empty array for heartbeats, pongs and
-   * acknowledgements: they show that the exchange still answers. Return `"closing"` when it
-   * announces that it will close this connection. The book opens the next one within 25 seconds
-   * and stays live. Throw a `BookError` with the code `rejected` when the exchange refuses the
-   * symbol for good. */
-  readonly parse: (text: string) => readonly Frame[] | "closing";
+  /** Turn one message into frames. The book shows all of them at once or, if one does not fit,
+   * none. Return an empty array for heartbeats, pongs and acknowledgements: they show that the
+   * exchange still answers. Throw a `BookError` with the code `rejected` when the exchange
+   * refuses the symbol for good.
+   *
+   * Two answers have a name. `"closing"` announces that the exchange will close this connection.
+   * The book opens the next one within 25 seconds and stays live. `"confirmed"` is the answer to
+   * a `ping` that proves the subscription. If it arrives after a REST snapshot and before any
+   * update, the snapshot is complete. */
+  readonly parse: (text: string) => readonly Frame[] | "closing" | "confirmed";
   /** REST snapshot, requested once the socket is open. Updates wait for it. The book is live
-   * when an update joins the snapshot, or when a message without frames shows that none was
-   * sent since. HTTP 400 and 404 count as `rejected` when the built-in fetch gets them. */
+   * when an update joins the snapshot, or when `parse` returns `"confirmed"`. HTTP 400 and 404
+   * count as `rejected` when the built-in fetch gets them. */
   readonly snapshot?: SnapshotRequest;
   /** Levels per side that the exchange keeps up to date, if it does not send all of them. */
   readonly depth?: number;
@@ -621,7 +636,7 @@ interface Frame {
   readonly seq: number;
   /** Sequence this frame follows, for exchanges that link updates. */
   readonly prevSeq?: number;
-  /** First sequence of a range, for exchanges that batch updates. */
+  /** First sequence of a range, a nonnegative safe integer, for exchanges that batch updates. */
   readonly firstSeq?: number;
   /** Exchange time in Unix milliseconds, or `Date.now()` if the exchange sends none. */
   readonly ts: number;
@@ -797,16 +812,18 @@ const typed = "ethusdt".toUpperCase() as BinanceSymbol;
 
 ### `BinanceOptions`
 
-Depth of every snapshot and speed of the updates.
+Depth of every snapshot and pace of the updates.
 
 ```ts
 interface BinanceOptions {
   /** Levels per side in the snapshot, 1000 by default. The book ends where the snapshot does,
    * and gets another one when half of the levels are used up. A larger limit reaches further and
-   * costs more: Binance gives 1000 levels a weight of 50, 5000 levels 250 and 7500 levels 500,
+   * costs more: Binance documents a weight of 50 for 1000 levels, 250 for 5000 and 500 for 7500,
    * and allows an address 6000 per minute. */
   readonly limit?: 1000 | 5000 | 7500;
   /** Milliseconds between updates, 100 by default. */
+  readonly updateMs?: 100 | 1000;
+  /** @deprecated Use `updateMs`. Goes in 1.0.0. */
   readonly speed?: 100 | 1000;
 }
 ```
@@ -814,7 +831,7 @@ interface BinanceOptions {
 Example:
 
 ```ts
-const options: BinanceOptions = { limit: 5000, speed: 1000 };
+const options: BinanceOptions = { limit: 5000, updateMs: 1000 };
 ```
 
 ## `depthbook/okx`
@@ -833,23 +850,9 @@ Example:
 const book = createOrderBook({ adapter: okx, symbol: "ETH-USDT" });
 ```
 
-### `okxChecksum`
-
-The checksum OKX sent until 2026-06-23: a signed CRC32 over the best 25 bids and asks in turn. It only helps with old recordings, because live messages now carry a fixed zero.
-
-```ts
-function okxChecksum(bids: readonly Level[], asks: readonly Level[]): number;
-```
-
-Example:
-
-```ts
-const checksum = okxChecksum([["3366.1", "7"]], [["3366.8", "9"]]);
-```
-
 ### `OkxSymbol`
 
-Uppercase instrument with a hyphen. One that does not exist fails as `rejected`.
+Uppercase spot pair with a hyphen. One that does not exist fails as `rejected`. Swaps and other derivatives may connect, but they are not supported, and their sizes are in contracts.
 
 ```ts
 type OkxSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
@@ -1016,6 +1019,15 @@ The components work without a stylesheet. `import "depthbook/react/styles.css"` 
 - `--db-font-size`: text size of the ladder and the chart
 - `--db-muted` and `--db-line`: titles and the axis of the chart, and the lines next to them
 - `--db-focus`: outline of what has keyboard focus
+
+Green and red look alike to many color-blind people. Blue and orange do not. `light-dark()` needs Chrome 123, Firefox 120 or Safari 17.5:
+
+```css
+:root {
+  --db-bid: light-dark(#1d4fd8, #7aa7ff);
+  --db-ask: light-dark(#b45309, #e0932f);
+}
+```
 
 ### `useOrderBookConnection`
 
@@ -1194,6 +1206,10 @@ interface SyncStatusBadgeProps {
   readonly status: SyncStatus;
   /** What to say about it. The name of the state by default. */
   readonly children?: ReactNode;
+  /** Another class for the element, next to `db-status`. */
+  readonly className?: string;
+  /** Styles for the element. */
+  readonly style?: BookStyle;
 }
 ```
 
@@ -1210,7 +1226,7 @@ The levels of a book, side by side or stacked. Each side scrolls on its own and 
 Tab reaches a side. The arrow keys, Page Up, Page Down, Home and End scroll it, or move from row to row if there is an `onSelectLevel`, and then Enter selects. Colors follow the `color-scheme` of the page.
 
 ```ts
-function OrderBookLadder(props: LadderProps): ReactElement;
+function OrderBookLadder(props: OrderBookLadderProps): ReactElement;
 ```
 
 Example:
@@ -1286,22 +1302,22 @@ const element = <div key={row.key} {...getRowProps(row)} />;
 
 ### `LadderLabels`
 
-The words in a ladder.
+The words in a ladder. Those that you leave out stay English.
 
 ```ts
 interface LadderLabels {
   /** Name of the bids. Side by side, it is also the heading of their prices. */
-  readonly bids: string;
+  readonly bids?: string;
   /** Name of the asks. Side by side, it is also the heading of their prices. */
-  readonly asks: string;
+  readonly asks?: string;
   /** Heading of the prices in the stacked layout. */
-  readonly price: string;
+  readonly price?: string;
   /** Heading of the sizes. */
-  readonly size: string;
+  readonly size?: string;
   /** Heading of the running totals. */
-  readonly total: string;
+  readonly total?: string;
   /** What stands before the spread in the stacked layout. */
-  readonly spread: string;
+  readonly spread?: string;
 }
 ```
 
@@ -1323,8 +1339,22 @@ const german: LadderLabels = {
 Styles that can also set the CSS variables of the components.
 
 ```ts
-type BookStyle = CSSProperties & {
-  readonly [variable: `--db-${string}`]: string | number | undefined;
+interface BookStyle extends CSSProperties {
+  /** Color of the bids. */
+  readonly "--db-bid"?: string;
+  /** Color of the asks. */
+  readonly "--db-ask"?: string;
+  /** Strength of the depth bars, from 0 to 1. */
+  readonly "--db-bar-opacity"?: number | string;
+  /** Size of the text. */
+  readonly "--db-font-size"?: string;
+  /** Color of the headings and of the axis. */
+  readonly "--db-muted"?: string;
+  /** Color of the lines. */
+  readonly "--db-line"?: string;
+  /** Color of the outline around what has the keyboard focus. */
+  readonly "--db-focus"?: string;
+}
 ```
 
 Example:
@@ -1333,12 +1363,12 @@ Example:
 const wide: BookStyle = { maxWidth: 720, "--db-bar-opacity": 0.15 };
 ```
 
-### `LadderProps`
+### `OrderBookLadderProps`
 
 Props of `OrderBookLadder`.
 
 ```ts
-interface LadderProps extends LadderFormat {
+interface OrderBookLadderProps extends LadderFormat {
   /** What to show, from `useOrderBook` or `getView`. */
   readonly view: OrderBookView;
   /** `columns` puts bids and asks side by side, or below each other if there is no room, and is
@@ -1350,8 +1380,8 @@ interface LadderProps extends LadderFormat {
   readonly rowHeight?: number;
   /** Makes the rows selectable, with a mouse, a finger or the keyboard. It receives the level
    * that was on screen when the press began, even if the row has moved since. Nothing is
-   * selected if somebody scrolls, moves by about 10 pixels, lets go outside of the list, or if
-   * the book has lost its prices in between.
+   * selected if somebody scrolls, lets go more than about 10 pixels away or outside of the list,
+   * or if the book has lost its prices in between.
    *
    * Each side is then a `listbox` with an `option` per row, and no longer a `table`.
    *
@@ -1359,7 +1389,7 @@ interface LadderProps extends LadderFormat {
    * you switch between two books that are both live, give each ladder its own `key`. */
   readonly onSelectLevel?: (level: LadderLevel) => void;
   /** Words to use instead of the English ones. */
-  readonly labels?: Partial<LadderLabels>;
+  readonly labels?: LadderLabels;
   /** Another class for the outer element, next to `db-ladder`. */
   readonly className?: string;
   /** Styles for the outer element. */
@@ -1373,14 +1403,14 @@ interface LadderProps extends LadderFormat {
 Example:
 
 ```ts
-const props: LadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
+const props: OrderBookLadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
 ```
 
 ### `DepthChart`
 
 The total size between the midpoint and each price, with the midpoint in the middle.
 
-Point at a price to read it: the last level up to there, the total, and the distance from the midpoint. A click, a tap or the arrow keys choose a place that stays until something else gets the focus. The numbers follow the market, and are gone while the book has no prices. Screen readers get a summary, and the level after a key.
+Point at a price to read it: the last level up to there, the total, and the distance from the midpoint. A click, a finger that leaves the screen or the arrow keys choose a place that stays until something else gets the focus. The numbers follow the market, and are gone while the book has no prices. Screen readers get a summary, and the level after a key.
 
 ```ts
 function DepthChart(props: DepthChartProps): ReactElement;
@@ -1395,26 +1425,26 @@ return <DepthChart view={view} {...createLadderFormat(view)} />;
 
 ### `DepthChartLabels`
 
-The words in a chart. Where a ladder has the same word, it has the same name, so one object can serve both.
+The words in a chart. Those that you leave out stay English. Where a ladder has the same word, it has the same name, so one object can serve both.
 
 ```ts
 interface DepthChartLabels {
   /** What the chart is, for screen readers. */
-  readonly chart: string;
+  readonly chart?: string;
   /** Name of the bids, for screen readers. */
-  readonly bids: string;
+  readonly bids?: string;
   /** Name of the asks, for screen readers. */
-  readonly asks: string;
+  readonly asks?: string;
   /** What stands before the price under the pointer. */
-  readonly price: string;
+  readonly price?: string;
   /** What stands before the cumulative size at that price. */
-  readonly total: string;
+  readonly total?: string;
   /** What stands before the midpoint. */
-  readonly mid: string;
+  readonly mid?: string;
   /** What stands before the spread. */
-  readonly spread: string;
+  readonly spread?: string;
   /** What stands before the largest total, which is at the top of the chart. */
-  readonly max: string;
+  readonly max?: string;
 }
 ```
 
@@ -1450,7 +1480,7 @@ interface DepthChartProps extends LadderFormat {
    * range does, the curve ends there too. */
   readonly range?: number;
   /** Words to use instead of the English ones. */
-  readonly labels?: Partial<DepthChartLabels>;
+  readonly labels?: DepthChartLabels;
   /** Another class for the outer element, next to `db-chart`. */
   readonly className?: string;
   /** Styles for the outer element. */
@@ -1474,7 +1504,7 @@ function createLadderFormat(
   decimals: LadderDecimals = {},
 ): {
   readonly formatPrice: (price: string) => string;
-  readonly formatSize: (quantity: string | number) => string;
+  readonly formatSize: (size: string | number) => string;
 };
 ```
 
@@ -1495,7 +1525,7 @@ interface LadderFormat {
    * shown unchanged. */
   readonly formatPrice?: (price: string) => string;
   /** Receives a size as text, or a running total as a number. */
-  readonly formatSize?: (quantity: string | number) => string;
+  readonly formatSize?: (size: string | number) => string;
 }
 ```
 
@@ -1600,8 +1630,9 @@ interface TestMarket {
   /** Break every connection until you call `recover`. Books hide their prices, and their status
    * has a `BookError` with this code. Each further call is another failed attempt, except after
    * `rejected`, when the book has stopped. A book that starts while the market fails tells its
-   * `error` listeners before `start` returns, so add them first. Do not start it again in such a
-   * listener: it would fail at once, without end. */
+   * `error` listeners before `start` returns, so add them first. A component adds its own only
+   * once it has mounted, so render it before you call this. Do not start the book again in an
+   * `error` listener: it would fail at once, without end. */
   readonly fail: (code: TestFailure, reason?: string) => void;
   /** Let books connect again, without the wait between two attempts. After `rejected`, a book also
    * needs `start()`. */
@@ -1612,7 +1643,7 @@ interface TestMarket {
 Example:
 
 ```ts
-const crash = ({ set }: TestMarket) => set({ bids: [["1", "1"]], asks: [["2", "1"]] });
+const halve = ({ set }: TestMarket) => set({ bids: [["50", "2"]], asks: [["51", "1"]] });
 ```
 
 ### `createReplay`
@@ -1679,30 +1710,30 @@ Example:
 const options: ReplayOptions = { snapshot: { lastUpdateId: 1, bids: [], asks: [] } };
 ```
 
-### `createMockFeed`
+### `createDemoMarket`
 
 Simulate a market without a network: 240 levels per side that drift at random. It is for demos and for development. In a test, `createTestMarket` has the prices that you choose.
 
 ```ts
-function createMockFeed(props: MockFeedOptions = {}): MockFeed;
+function createDemoMarket(props: DemoMarketOptions = {}): DemoMarket;
 ```
 
 Example:
 
 ```ts
-const feed = createMockFeed();
-const book = createOrderBook(feed.options);
+const demo = createDemoMarket();
+const book = createOrderBook(demo.options);
 book.start();
 ```
 
-### `MockFeed`
+### `DemoMarket`
 
 A simulated market and its controls.
 
 ```ts
-interface MockFeed {
+interface DemoMarket {
   /** Pass it to `createOrderBook` or to a hook. */
-  readonly options: OrderBookOptions<"MOCK">;
+  readonly options: OrderBookOptions<"DEMO">;
   /** Updates per second, a positive integer. 12 at first. */
   readonly setRate: (rate: number) => void;
   /** Largest price move per update, a positive integer. 2 at first. */
@@ -1711,23 +1742,23 @@ interface MockFeed {
    * market connects too fast to see how your app looks while it waits. */
   readonly setLatency: (milliseconds: number) => void;
   /** Lose the next update. The book notices, hides its prices and recovers. */
-  readonly injectGap: () => void;
+  readonly dropUpdate: () => void;
 }
 ```
 
 Example:
 
 ```ts
-feed.setRate(30);
-feed.injectGap();
+demo.setRate(30);
+demo.dropUpdate();
 ```
 
-### `MockFeedOptions`
+### `DemoMarketOptions`
 
-Options of `createMockFeed`.
+Options of `createDemoMarket`.
 
 ```ts
-interface MockFeedOptions {
+interface DemoMarketOptions {
   /** Numbers from 0 up to but not including 1, `Math.random` by default. With numbers of your own,
    * the market is the same every time. */
   readonly random?: () => number;
@@ -1737,5 +1768,5 @@ interface MockFeedOptions {
 Example:
 
 ```ts
-const options: MockFeedOptions = { random: () => 0.5 };
+const options: DemoMarketOptions = { random: () => 0.5 };
 ```

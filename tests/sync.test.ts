@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createOrderBook, type SyncStatus, type Socket } from "depthbook";
 import { binance } from "depthbook/binance";
-import { createMockFeed, createReplay } from "depthbook/testing";
+import { createDemoMarket, createReplay } from "depthbook/testing";
 import { adapter, clock, frame, setup } from "./helper.js";
 
 function bridge(id: number) {
@@ -29,7 +29,7 @@ test("buffers, drops covered events, bridges an overlapping range and enforces s
   diff(14, 16);
   expect(book.getSnapshot().seq).toBeNull();
   await Promise.resolve();
-  expect(states).toEqual(["connecting", "buffering", "snapshot", "replaying", "live"]);
+  expect(states).toEqual(["connecting", "live"]);
   expect(book.getView().bids[0]?.size).toBe("16");
   expect(book.getSnapshot().updates).toBe(3);
   diff(16, 17);
@@ -40,7 +40,11 @@ test("does not declare live if REST is ahead, and times out despite obsolete fra
   const { book, diff, advance } = bridge(20);
   diff(4, 5);
   await Promise.resolve();
-  expect(book.getSnapshot().status.state).toBe("replaying");
+  expect(book.getSnapshot()).toMatchObject({
+    status: { state: "connecting" },
+    seq: null,
+    ts: null,
+  });
   advance(29000);
   diff(10, 20);
   advance(1000);
@@ -196,19 +200,29 @@ test("staleness, exponential retry, reset after recovery and explicit close", ()
   start();
   book.start();
   advance(100);
-  expect(states.at(-2)?.state).toBe("stale");
-  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delay: 250 });
-  advance(249);
-  expect(book.getSnapshot().status.state).toBe("resyncing");
-  advance(1);
-  expect(book.getSnapshot().status.state).toBe("connecting");
+  const failure = book.getSnapshot().status;
+  expect(failure).toMatchObject({
+    state: "resyncing",
+    error: { code: "stale" },
+    attempt: 1,
+    delayMs: 250,
+  });
+  // For whoever looks at the book, nothing changes until it is live or fails again.
+  advance(250);
+  open();
+  expect(book.getSnapshot().status).toBe(failure);
+  expect(states.map(({ state }) => state)).toEqual(["connecting", "resyncing"]);
   disconnect();
-  expect(book.getSnapshot().status).toMatchObject({ attempt: 2, delay: 500 });
+  expect(book.getSnapshot().status).toMatchObject({
+    error: { code: "transport" },
+    attempt: 2,
+    delayMs: 500,
+  });
   advance(500);
   open();
   send(frame(1));
   disconnect();
-  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delay: 250 });
+  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delayMs: 250 });
   book.close();
   book.close();
   expect(states.filter(({ state }) => state === "closed")).toHaveLength(1);
@@ -217,7 +231,7 @@ test("staleness, exponential retry, reset after recovery and explicit close", ()
   expect(book.getSnapshot().status.state).toBe("closed");
   start();
   disconnect();
-  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delay: 250 });
+  expect(book.getSnapshot().status).toMatchObject({ attempt: 1, delayMs: 250 });
   advance(250);
   open();
   send(frame(1));
@@ -313,7 +327,7 @@ test("factory failures respect close from error listener and status callbacks", 
   expect(requests).toBe(0);
 });
 test("offline mock enters live and exercises the actual gap path", async () => {
-  const feed = createMockFeed({ random: () => 0.5 });
+  const feed = createDemoMarket({ random: () => 0.5 });
   feed.setRate(100);
   feed.setVolatility(3);
   const book = createOrderBook(feed.options);
@@ -322,7 +336,7 @@ test("offline mock enters live and exercises the actual gap path", async () => {
   expect(book.getSnapshot().status.state).toBe("live");
   expect(book.getView().spread).toBe(2);
   const gap = new Promise<void>((resolve) => book.on("resync", () => resolve()));
-  feed.injectGap();
+  feed.dropUpdate();
   await gap;
   expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
   book.close();

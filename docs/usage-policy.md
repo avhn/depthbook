@@ -2,19 +2,36 @@
 
 ## Versions
 
-depthbook follows semantic versioning. Before 1.0 a minor release can break something, and a patch release cannot. The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it.
+depthbook follows semantic versioning, and these are the rules from 1.0.0 on. That release will only remove the names that 0.9.0 marks as `@deprecated`. The [changelog](https://github.com/avhn/depthbook/blob/main/CHANGELOG.md) says what changed and what to do about it. Only the latest version gets fixes.
 
-The public API is what the [API reference](api.md) lists: the names, their types and behavior, the events and the CSS variables. The options, the exit codes and the JSON of the command line belong to it too, but not its text. Everything else can change in any release, for example the files inside `dist`, the HTML and class names of the components, the prices of the simulated market and the wording of error messages. A correction can also make the library refuse data that it used to accept.
+Only a major release changes or removes:
 
-A name that is going away is marked `@deprecated` first and stays for at least one more minor release. Security problems and changes at an exchange can make that impossible.
+- what the [API reference](api.md) lists: names, types, behavior, events and the defaults of options
+- the CSS variables, the classes `db-ladder`, `db-chart` and `db-status`, the attributes `data-side`, `data-layout` and `data-state`, and the ARIA roles of the components
+- the arguments, their defaults, the exit codes and the JSON of the command line
+- the lowest version of React that is supported, and that the package has no runtime dependencies
+
+A minor release can add to all of this. Four additions can reach code that you have already written:
+
+- `ErrorCode` can get another member, and `TestFailure` with it, so give a `switch` over one a `default`. A book has six states, and no minor release adds one.
+- Objects that you receive can get more properties, and so can the JSON of the command line. In a type that a component takes back, such as `OrderBookView`, a new property is optional. `OrderBook` is different: only `createOrderBook` makes one, so it can get more methods.
+- Interfaces that you implement, such as `Adapter` or `Transport`, can get more optional members.
+- `parse` of a built-in adapter can return another word next to `"closing"` and `"confirmed"`. If you call it yourself, pass on what you do not know.
+
+A minor release can also change the English words and the look of the components, correct an ARIA role that is wrong for screen readers, and stop supporting a Node.js version that gets no more security updates, or browsers and TypeScript versions that are more than two years old.
+
+Everything else can change in any release: the files inside `dist`, all other classes and the HTML of the components, the wording of errors after the name of the market, the prices of the simulated market, and every time that is not the default of an option, such as the wait between two attempts. A correction can make the library refuse data that it used to accept.
+
+A name that is going away is marked `@deprecated` and stays until the next major release. Two things can force an earlier change: a security problem, and an exchange that changes or closes its feed. If Binance no longer offers 7,500 levels, `limit: 7500` cannot stay.
 
 ## Runtimes
 
 - ES2022 with BigInt, `WebSocket`, `fetch` and `AbortController`. There is no CommonJS build, but `require` works in Node.js 22.12 and newer.
-- Current browsers. The browser tests run in Chrome only. The stylesheet needs `color-mix()`, which Chrome and Edge have since version 111, Firefox since 113 and Safari since 16.2.
-- Node.js 22 or newer. Older versions have no `WebSocket`, so pass one with the `transport` option.
-- TypeScript 5.4 or newer, with `moduleResolution` set to `bundler`, `node16` or `nodenext`.
-- React 18 or newer for `depthbook/react`. The components need a DOM, the hooks do not.
+- The browsers of the last two years. CI runs the demo in Chrome, Firefox and WebKit, the engine of Safari. Older ones work if they have `color-mix()` for the stylesheet: Chrome and Edge since version 111, Firefox since 113 and Safari since 16.2.
+- Node.js 22 or newer. Older versions have no `WebSocket`. They may work if you pass one as `transport`, but nobody tests that.
+- Bun 1.5, which runs the tests. Deno and edge workers are not tested.
+- TypeScript 5.4 or newer. CI compiles the examples with 5.4 and with a current version. `moduleResolution` has to be `bundler`, `node16` or `nodenext`. For `require`, it takes 5.8 and `nodenext`.
+- React 18 or newer for `depthbook/react`. The components need a DOM. The hooks do not, so they work in React Native.
 
 ### Kraken
 
@@ -30,7 +47,7 @@ An exchange can change or close a feed, limit connections, or block a region, an
 
 Every book has its own connection, and opens a second one for a moment to check a quiet market or to leave a connection that is about to end. On Binance, each of these connections also requests a snapshot, and so does a book when half of the levels of its last one are used up. Share a book when several parts of an app show the same market, and close it when nobody is looking.
 
-The exchanges count everything that comes from your address, and one book does not know about another. So open many books one after another, a few per second. OKX accepts three new connections per second. Binance allows requests with a total weight of 6,000 per minute, and a snapshot with 1,000 levels weighs 50 ([other sizes](api.md#binanceoptions)), so at most 120 books can start in one minute.
+The exchanges count everything that comes from your address, and one book does not know about another. So open many books one after another. OKX accepts three new connections per second. Binance accepts [300 in five minutes](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md), so one per second. It also allows requests with a total weight of 6,000 per minute, and a snapshot with 1,000 levels weighs 50 ([other sizes](api.md#binanceoptions)).
 
 After a failure the book waits longer each time, and at least as long as the exchange asks.
 

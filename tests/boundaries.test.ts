@@ -19,7 +19,7 @@ test("unbridged REST prices stay private even to synchronous replay observers", 
   await Promise.resolve();
   expect(book.getView().bids.length).toBe(0);
   replay.send({ e: "depthUpdate", s: "BTCUSDT", E: 1, U: 11, u: 12, b: [], a: [] });
-  expect(observations).toEqual([0, 0, 0, 0, 1]);
+  expect(observations).toEqual([0, 1]);
 });
 
 test("a stalled REST request cannot grow the queue without bound", () => {

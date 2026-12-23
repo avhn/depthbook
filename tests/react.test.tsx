@@ -5,6 +5,7 @@ import {
   DepthChart,
   OrderBookLadder,
   SyncStatusBadge,
+  type SyncStatusBadgeProps,
   useOrderBook,
   useOrderBookLadder,
 } from "depthbook/react";
@@ -108,6 +109,17 @@ test("virtualized tables expose full row counts, keyboard navigation and change 
   root.rerender(ui());
   expect(group.querySelector('[data-price="200"]')).toBe(row);
   expect(row?.classList.contains("db-changed")).toBe(true);
+});
+test("a badge says its state or your words, with your class and styles next to its own", () => {
+  const badge = (props: Omit<SyncStatusBadgeProps, "status">) =>
+    render(<SyncStatusBadge status={{ state: "live" }} {...props} />).getByRole("status");
+  const plain = badge({});
+  expect([plain.className, plain.textContent]).toEqual(["db-status db-state", "live"]);
+  cleanup();
+  const own = badge({ children: "In sync", className: "mine", style: { "--db-bid": "blue" } });
+  expect([own.className, own.textContent]).toEqual(["db-status mine", "In sync"]);
+  expect(own.getAttribute("data-state")).toBe("live");
+  expect(own.style.getPropertyValue("--db-bid")).toBe("blue");
 });
 test("server rendering is inert for owned options, chart and badge include text alternatives", () => {
   const html = renderToString(<Market />);

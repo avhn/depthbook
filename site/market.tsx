@@ -10,19 +10,19 @@ import {
   createLadderFormat,
   DepthChart,
   type LadderLevel,
-  type LadderProps,
+  type OrderBookLadderProps,
   OrderBookLadder,
   SyncStatusBadge,
   useOrderBook,
   useOrderBookConnection,
   useOrderBookStatus,
 } from "depthbook/react";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { GroupingSelect } from "../examples/recipes/grouping.js";
 import { snippet, type Choice } from "./snippet.js";
 import { loseUpdate, noneMissing, sources, type Source } from "./sources.js";
 
-const feed = createMockFeed();
+const demo = createDemoMarket();
 const simulated = "Simulated";
 
 export function Demo() {
@@ -31,16 +31,16 @@ export function Demo() {
   const [grouping, setGrouping] = useState<string>();
   const [isStacked, setIsStacked] = useState(false);
   const [selected, setSelected] = useState<LadderLevel>();
-  const market: OrderBookOptions = source ? { adapter: source.adapter, symbol } : feed.options;
+  const market: OrderBookOptions = source ? { adapter: source.adapter, symbol } : demo.options;
   const book = useOrderBookConnection(market);
 
   useEffect(() => {
     // The first connection opens at once. The next ones take about as long as real ones do, so
     // that you can see how the page waits.
-    feed.setLatency(700);
+    demo.setLatency(700);
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     // Show what happens to visitors who only look.
-    const timer = setTimeout(feed.injectGap, 5000);
+    const timer = setTimeout(demo.dropUpdate, 5000);
     const cancel = () => clearTimeout(timer);
     addEventListener("pointerdown", cancel, { once: true });
     addEventListener("keydown", cancel, { once: true });
@@ -67,7 +67,7 @@ export function Demo() {
   function drop() {
     if (book.getSnapshot().status.state !== "live") return;
     if (source) loseUpdate(book);
-    else feed.injectGap();
+    else demo.dropUpdate();
   }
 
   const name = source?.adapter.name;
@@ -135,7 +135,7 @@ export function Demo() {
         />
         <output className="selected">
           {selected
-            ? `Selected: ${selected.side} at ${selected.price}, size ${selected.size}.`
+            ? `Last selected: ${selected.side} at ${selected.price}, size ${selected.size}.`
             : "Press a price to select it."}
         </output>
       </section>
@@ -268,7 +268,7 @@ export function Depth({
   book: OrderBook;
   grouping?: string | undefined;
   isStacked?: boolean;
-  onSelectLevel?: LadderProps["onSelectLevel"];
+  onSelectLevel?: OrderBookLadderProps["onSelectLevel"];
   onRender?: () => void;
 }) {
   const view = useOrderBook(book, { levels: 50, grouping });
@@ -286,20 +286,20 @@ export function Depth({
         onSelectLevel={onSelectLevel}
         {...createLadderFormat(view)}
       />
-      {view.mid === null && <Empty book={book} />}
+      {!market.bids.length && !market.asks.length && <Empty book={book} />}
     </div>
   );
 }
 
 function Empty({ book }: { book: OrderBook }) {
-  const isStopped = useOrderBookStatus(book).state === "error";
-  return (
-    <p className="empty">
-      {isStopped
-        ? "Asking again would get the same answer, so depthbook stopped. Choose another market."
-        : "No prices until the book is complete."}
-    </p>
-  );
+  const { state } = useOrderBookStatus(book);
+  let sentence = "No prices until the book is complete.";
+  if (state === "live") sentence = "Nobody buys or sells here at the moment.";
+  if (state === "error") {
+    sentence =
+      "Asking again would get the same answer, so depthbook stopped. Choose another market.";
+  }
+  return <p className="empty">{sentence}</p>;
 }
 
 function Code(choice: Choice) {

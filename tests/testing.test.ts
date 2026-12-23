@@ -1,15 +1,15 @@
 import { expect, jest, test } from "bun:test";
 import { createOrderBook } from "depthbook";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { clock } from "./helper.js";
 
 test("a simulated connection can take a while to open", async () => {
   jest.useFakeTimers();
-  const feed = createMockFeed({ random: () => 0.5 });
-  const book = createOrderBook({ ...feed.options, scheduler: clock().scheduler });
+  const demo = createDemoMarket({ random: () => 0.5 });
+  const book = createOrderBook({ ...demo.options, scheduler: clock().scheduler });
   const state = () => book.getSnapshot().status.state;
   try {
-    feed.setLatency(500);
+    demo.setLatency(500);
     book.start();
     jest.advanceTimersByTime(499);
     expect(state()).toBe("connecting");
@@ -19,28 +19,28 @@ test("a simulated connection can take a while to open", async () => {
     book.start();
     book.close();
     expect(jest.getTimerCount()).toBe(0);
-    feed.setLatency(0);
+    demo.setLatency(0);
     book.start();
     await Promise.resolve();
     expect(state()).toBe("live");
     book.close();
     // A timer that is too long for the runtime would fire at once.
-    feed.setLatency(2 ** 31);
+    demo.setLatency(2 ** 31);
     book.start();
     jest.advanceTimersByTime(1000);
     expect(state()).toBe("connecting");
-    expect(() => feed.setLatency(-1)).toThrow("latency must be a positive integer, got -1");
+    expect(() => demo.setLatency(-1)).toThrow("latency must be a positive integer, got -1");
   } finally {
     book.close();
     jest.useRealTimers();
   }
 });
 
-test("mock feed delivers individual sub-millisecond updates and stops mid-burst", async () => {
+test("the simulated market delivers individual sub-millisecond updates and stops mid-burst", async () => {
   jest.useFakeTimers();
-  const feed = createMockFeed({ random: () => 0.5 });
-  feed.setRate(2000);
-  const book = createOrderBook({ ...feed.options, scheduler: clock().scheduler });
+  const demo = createDemoMarket({ random: () => 0.5 });
+  demo.setRate(2000);
+  const book = createOrderBook({ ...demo.options, scheduler: clock().scheduler });
   try {
     book.start();
     await Promise.resolve();

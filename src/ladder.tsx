@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { hasEqualValues } from "./equal.js";
-import { plain, type LadderFormat } from "./format.js";
+import { plain, translate, type LadderFormat } from "./format.js";
 import type { OrderBookView, PriceLevel } from "./types.js";
 
 /** A level and the side of the book that it is on.
@@ -78,7 +78,7 @@ export function rows(
   }));
 }
 
-/** The words in a ladder.
+/** The words in a ladder. Those that you leave out stay English.
  * @example
  * const german: LadderLabels = {
  *   bids: "Geld",
@@ -91,19 +91,19 @@ export function rows(
  */
 export interface LadderLabels {
   /** Name of the bids. Side by side, it is also the heading of their prices. */
-  readonly bids: string;
+  readonly bids?: string | undefined;
   /** Name of the asks. Side by side, it is also the heading of their prices. */
-  readonly asks: string;
+  readonly asks?: string | undefined;
   /** Heading of the prices in the stacked layout. */
-  readonly price: string;
+  readonly price?: string | undefined;
   /** Heading of the sizes. */
-  readonly size: string;
+  readonly size?: string | undefined;
   /** Heading of the running totals. */
-  readonly total: string;
+  readonly total?: string | undefined;
   /** What stands before the spread in the stacked layout. */
-  readonly spread: string;
+  readonly spread?: string | undefined;
 }
-const english: LadderLabels = {
+const english = {
   bids: "Bids",
   asks: "Asks",
   price: "Price",
@@ -116,15 +116,28 @@ const english: LadderLabels = {
  * @example
  * const wide: BookStyle = { maxWidth: 720, "--db-bar-opacity": 0.15 };
  */
-export type BookStyle = CSSProperties & {
-  readonly [variable: `--db-${string}`]: string | number | undefined;
-};
+export interface BookStyle extends CSSProperties {
+  /** Color of the bids. */
+  readonly "--db-bid"?: string | undefined;
+  /** Color of the asks. */
+  readonly "--db-ask"?: string | undefined;
+  /** Strength of the depth bars, from 0 to 1. */
+  readonly "--db-bar-opacity"?: number | string | undefined;
+  /** Size of the text. */
+  readonly "--db-font-size"?: string | undefined;
+  /** Color of the headings and of the axis. */
+  readonly "--db-muted"?: string | undefined;
+  /** Color of the lines. */
+  readonly "--db-line"?: string | undefined;
+  /** Color of the outline around what has the keyboard focus. */
+  readonly "--db-focus"?: string | undefined;
+}
 
 /** Props of `OrderBookLadder`.
  * @example
- * const props: LadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
+ * const props: OrderBookLadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
  */
-export interface LadderProps extends LadderFormat {
+export interface OrderBookLadderProps extends LadderFormat {
   /** What to show, from `useOrderBook` or `getView`. */
   readonly view: OrderBookView;
   /** `columns` puts bids and asks side by side, or below each other if there is no room, and is
@@ -136,8 +149,8 @@ export interface LadderProps extends LadderFormat {
   readonly rowHeight?: number | undefined;
   /** Makes the rows selectable, with a mouse, a finger or the keyboard. It receives the level
    * that was on screen when the press began, even if the row has moved since. Nothing is
-   * selected if somebody scrolls, moves by about 10 pixels, lets go outside of the list, or if
-   * the book has lost its prices in between.
+   * selected if somebody scrolls, lets go more than about 10 pixels away or outside of the list,
+   * or if the book has lost its prices in between.
    *
    * Each side is then a `listbox` with an `option` per row, and no longer a `table`.
    *
@@ -145,7 +158,7 @@ export interface LadderProps extends LadderFormat {
    * you switch between two books that are both live, give each ladder its own `key`. */
   readonly onSelectLevel?: ((level: LadderLevel) => void) | undefined;
   /** Words to use instead of the English ones. */
-  readonly labels?: Partial<LadderLabels> | undefined;
+  readonly labels?: LadderLabels | undefined;
   /** Another class for the outer element, next to `db-ladder`. */
   readonly className?: string | undefined;
   /** Styles for the outer element. */
@@ -154,6 +167,8 @@ export interface LadderProps extends LadderFormat {
    * spread by default. */
   readonly children?: ReactNode;
 }
+/** @deprecated Use `OrderBookLadderProps`. Goes in 1.0.0. */
+export type LadderProps = OrderBookLadderProps;
 
 // The price is the last to be cut off, because the first digits of 0.00001229 are the same in every
 // row. The width is one for all rows of a side, or the columns behind it would not line up. It is
@@ -268,8 +283,8 @@ interface SideProps extends LadderFormat {
   readonly minDigits: number;
   readonly height: number;
   readonly rowHeight: number;
-  readonly labels: LadderLabels;
-  readonly onSelectLevel: LadderProps["onSelectLevel"];
+  readonly labels: typeof english;
+  readonly onSelectLevel: OrderBookLadderProps["onSelectLevel"];
 }
 
 function Side({
@@ -585,10 +600,10 @@ export function OrderBookLadder({
   style,
   children,
   ...rest
-}: LadderProps): ReactElement {
+}: OrderBookLadderProps): ReactElement {
   if (!(rowHeight > 0 && height > 0)) throw new RangeError("Expected positive row dimensions");
   const isStacked = layout === "stacked";
-  const words = { ...english, ...labels };
+  const words = translate(english, labels);
   const { formatPrice = (price: string) => price } = rest;
   const spread = () => (view.spread === null ? "-" : formatPrice(plain(view.spread)));
   // At a price of 1000, the asks have a digit more than the bids, but one heading for both.

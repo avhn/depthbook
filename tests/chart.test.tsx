@@ -9,7 +9,7 @@ import {
   type DepthChartProps,
   useOrderBook,
 } from "depthbook/react";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { GroupingSelect } from "../examples/recipes/grouping.js";
 import { clock } from "./helper.js";
 
@@ -369,6 +369,11 @@ test("takes words, formats, a class and styles", () => {
   expect([style.maxWidth, style.height, dir]).toEqual(["300px", "200px", "ltr"]);
 });
 
+test("a word that a translation lacks stays English", () => {
+  const { getByRole } = chart(few, { labels: { bids: "Geld", asks: undefined } });
+  expect(getByRole("img").getAttribute("aria-label")).toStartWith("Market depth: Geld 3, Asks 3");
+});
+
 test("words can be empty or the same, and still no old price stays", () => {
   const { point, reading, show } = chart(few, { labels: { price: "", total: "", max: "" } });
   point(0.25);
@@ -409,7 +414,7 @@ test("prices of any size have plain digits at the ends of the axis", () => {
 
 test("a page goes on with what the server has rendered", async () => {
   const time = clock();
-  const feed = createMockFeed({ random: () => 0.5 });
+  const feed = createDemoMarket({ random: () => 0.5 });
   const book = createOrderBook({ ...feed.options, scheduler: time.scheduler });
   book.start();
   await Promise.resolve();
@@ -429,7 +434,7 @@ test("a page goes on with what the server has rendered", async () => {
 
 test("the recipe offers the first steps for as long as the market stays the same", async () => {
   const time = clock();
-  const feed = createMockFeed({ random: () => 0.5 });
+  const feed = createDemoMarket({ random: () => 0.5 });
   const book = createOrderBook({ ...feed.options, scheduler: time.scheduler });
   const chosen: (string | undefined)[] = [];
   const screen = render(

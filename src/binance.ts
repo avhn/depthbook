@@ -10,17 +10,19 @@ import { array, integer, invalid, levels, object, parse, refused, reject } from 
  */
 // The second form is no extra pair. It keeps `${asset}USDT` from widening to string.
 export type BinanceSymbol = Uppercase<string> | `${Uppercase<string>}USDT`;
-/** Depth of every snapshot and speed of the updates.
+/** Depth of every snapshot and pace of the updates.
  * @example
- * const options: BinanceOptions = { limit: 5000, speed: 1000 };
+ * const options: BinanceOptions = { limit: 5000, updateMs: 1000 };
  */
 export interface BinanceOptions {
   /** Levels per side in the snapshot, 1000 by default. The book ends where the snapshot does,
    * and gets another one when half of the levels are used up. A larger limit reaches further and
-   * costs more: Binance gives 1000 levels a weight of 50, 5000 levels 250 and 7500 levels 500,
+   * costs more: Binance documents a weight of 50 for 1000 levels, 250 for 5000 and 500 for 7500,
    * and allows an address 6000 per minute. */
   readonly limit?: 1000 | 5000 | 7500 | undefined;
   /** Milliseconds between updates, 100 by default. */
+  readonly updateMs?: 100 | 1000 | undefined;
+  /** @deprecated Use `updateMs`. Goes in 1.0.0. */
   readonly speed?: 100 | 1000 | undefined;
 }
 /** Binance spot, as a REST snapshot plus a stream of changes. The first change has to reach
@@ -38,19 +40,21 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
     const validStart = first ? firstSeq <= next : firstSeq === next;
     return validStart && next <= seq ? "apply" : "gap";
   },
-  connect(symbol, { speed = 100, limit = 1000 } = {}) {
+  connect(symbol, { speed, updateMs = speed, limit = 1000 } = {}) {
     // A few pairs have Chinese names, so letters without an uppercase form are fine too.
     if (!/^[\p{Lu}\p{Lo}\p{N}]+$/u.test(symbol)) reject("Expected a symbol such as BTCUSDT");
     const pair = symbol.toLowerCase();
-    const channel = `@depth${speed === 100 ? "@100ms" : ""}`;
+    const channel = `@depth${updateMs === 1000 ? "" : "@100ms"}`;
+    // Binance takes a larger limit and answers with 7500 levels.
+    const depth = Math.min(limit, 7500);
     return {
       url: `wss://data-stream.binance.vision/ws/${encodeURIComponent(pair)}${channel}`,
       // A quiet pair sends nothing at all. This question is always answered.
       ping: '{"method":"LIST_SUBSCRIPTIONS","id":1}',
       lifetimeMs: 24 * 60 * 60 * 1000,
       snapshot: {
-        limit,
-        url: `https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,
+        limit: depth,
+        url: `https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(symbol)}&limit=${depth}`,
         parse(value) {
           const json = object(value);
           // An error. The codes from -1100 to -1199 blame the request, so it would fail again.
@@ -71,7 +75,7 @@ export const binance = defineAdapter<BinanceSymbol, BinanceOptions>({
       parse(text) {
         const message = parse(text);
         if (message.id === 1) {
-          if (array(message.result).includes(pair + channel)) return [];
+          if (array(message.result).includes(pair + channel)) return "confirmed";
           refused("The subscription is gone");
         }
         if (message.e === "serverShutdown") return "closing";

@@ -60,7 +60,7 @@ test("a book moves to another connection before the exchange closes the first on
   // The times of these connections can be compared, and the book never goes back.
   send(1, frame(1, { ts: 100 + seq! - 1 }));
   expect(closed()).toEqual([false, false]);
-  send(1, frame(2, { ts: 100 + seq! }));
+  send(1, frame(2, { ts: 101 + seq! }));
   expect(closed()).toEqual([true, false]);
   sockets[0]!.onclose?.({ code: 1001 });
   expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 2 });
@@ -112,7 +112,7 @@ test("a replacement that fails is tried again, and the book stays live until the
   expect(book.getSnapshot().status.state).toBe("live");
   expect(errors).toEqual([]);
   sockets[0]!.onclose?.({ code: 1001 });
-  expect(errors).toEqual(["transport: test X: Socket closed (1001)"]);
+  expect(errors).toEqual(["transport: test X: Connection closed (1001)"]);
 });
 
 test("quick attempts to replace the connection of a quiet market do not count as checks", () => {
@@ -135,7 +135,7 @@ test("quick attempts to replace the connection of a quiet market do not count as
   // Nothing has confirmed these prices for two minutes.
   sockets[6]!.onclose?.({ code: 1006 });
   expect(book.getSnapshot().status.state).toBe("resyncing");
-  expect(errors).toEqual(["transport: test X: Socket closed (1006)"]);
+  expect(errors).toEqual(["transport: test X: Connection closed (1006)"]);
 });
 
 test("a message can start the replacement when the timers are late", () => {
@@ -281,7 +281,7 @@ function requesting(respond: () => Response) {
     transport: { socket: net.transport.socket },
   });
   const delays: number[] = [];
-  book.on("resync", ({ delay }) => delays.push(delay));
+  book.on("resync", ({ delayMs }) => delays.push(delayMs));
   book.start();
   net.open(0);
   return { ...time, ...net, book, delays, settle: () => Bun.sleep(1) };
@@ -376,7 +376,7 @@ for (const [asked, delay] of [
       transport,
     });
     const delays: number[] = [];
-    book.on("resync", (status) => delays.push(status.delay));
+    book.on("resync", (status) => delays.push(status.delayMs));
     book.start();
     open(0);
     await Bun.sleep(1);
@@ -398,7 +398,7 @@ for (const [status, seconds, delay] of [
     await settle();
     expect(delays).toEqual([delay]);
     expect(book.getSnapshot().status).toMatchObject({
-      error: { message: `Binance BTCUSDT: Snapshot request failed: HTTP ${status}` },
+      error: { message: expect.stringMatching(`failed: HTTP ${status}$`) as string },
     });
     book.close();
   });
@@ -409,7 +409,7 @@ test("an announcement does not prove that the snapshot is complete", async () =>
   );
   await settle();
   send(0, { e: "serverShutdown", E: 1, T: 2 });
-  expect(book.getSnapshot().status.state).toBe("replaying");
+  expect(book.getSnapshot().status.state).toBe("connecting");
   send(0, { result: ["btcusdt@depth@100ms"], id: 1 });
   expect(book.getSnapshot().status.state).toBe("live");
   book.close();
@@ -472,7 +472,7 @@ test("a clock that is set back delays neither the next check nor a retry", () =>
   const { book, send, sleep, advance, sockets } = sleeper();
   let seq = 1;
   const delays: number[] = [];
-  book.on("resync", ({ delay }) => delays.push(delay));
+  book.on("resync", ({ delayMs }) => delays.push(delayMs));
   sleep(-60 * 60 * 1000);
   for (let second = 0; second < 55; second += 5) {
     advance(5000);
@@ -489,7 +489,7 @@ test("a wait that a computer has slept through is over", () => {
       throw new BookError("transport", "Busy", { retryAfterMs: 600_000 });
     },
   });
-  expect(book.getSnapshot().status).toMatchObject({ state: "resyncing", delay: 600_250 });
+  expect(book.getSnapshot().status).toMatchObject({ state: "resyncing", delayMs: 600_250 });
   advance(20_000);
   expect(sockets).toHaveLength(1);
   Object.assign(scheduler, { now: () => now() + 60 * 60 * 1000 });

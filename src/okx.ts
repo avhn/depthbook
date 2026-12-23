@@ -1,17 +1,15 @@
 import { defineAdapter, type Level } from "./index.js";
 import { array, integer, invalid, levels, object, parse, refused, string } from "./wire.js";
 
-/** Uppercase instrument with a hyphen. One that does not exist fails as `rejected`.
+/** Uppercase spot pair with a hyphen. One that does not exist fails as `rejected`. Swaps and other
+ * derivatives may connect, but they are not supported, and their sizes are in contracts.
  * @example
  * const symbol: OkxSymbol = "BTC-USDT";
  */
 export type OkxSymbol = `${Uppercase<string>}-${Uppercase<string>}`;
-/** The checksum OKX sent until 2026-06-23: a signed CRC32 over the best 25 bids and asks in
- * turn. It only helps with old recordings, because live messages now carry a fixed zero.
- * @example
- * const checksum = okxChecksum([["3366.1", "7"]], [["3366.8", "9"]]);
- */
-export function okxChecksum(bids: readonly Level[], asks: readonly Level[]): number {
+// What OKX sent until 2026-06-23: a signed CRC32 over the best 25 bids and asks in turn. It only
+// helps with old recordings, because live messages now carry a fixed zero.
+function checksum(bids: readonly Level[], asks: readonly Level[]): number {
   const fields: string[] = [];
   for (let index = 0; index < 25; index++) {
     const bid = bids[index];
@@ -55,7 +53,7 @@ function parseFrame(row: unknown, kind: "snapshot" | "delta") {
  */
 export const okx = defineAdapter<OkxSymbol>({
   name: "OKX",
-  checksum: okxChecksum,
+  checksum,
   sequence(previous, delta) {
     // Maintenance can lower the sequence. The predecessor link is authoritative.
     if (delta.prevSeq !== previous) return "gap";
@@ -83,7 +81,10 @@ export const okx = defineAdapter<OkxSymbol>({
         if (target.channel !== subscription.channel || target.instId !== symbol) invalid();
         if (message.action !== "snapshot" && message.action !== "update") invalid();
         const kind = message.action === "snapshot" ? "snapshot" : "delta";
-        return array(message.data).map((row) => parseFrame(row, kind));
+        const data = array(message.data);
+        // Even a message that changes nothing has a number.
+        if (!data.length) invalid();
+        return data.map((row) => parseFrame(row, kind));
       },
     };
   },

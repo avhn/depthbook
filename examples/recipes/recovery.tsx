@@ -6,7 +6,7 @@ function explain(status: SyncStatus) {
     case "live":
       return "Live";
     case "resyncing":
-      return `Connection lost. Next attempt in ${Math.ceil(status.delay / 1000)} s.`;
+      return `Connection lost. Reconnecting, attempt ${status.attempt}.`;
     case "error":
       return status.error.message;
     default:

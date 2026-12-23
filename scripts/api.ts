@@ -23,7 +23,16 @@ const sections = [
 - \`--db-bar-opacity\`: strength of the depth bars
 - \`--db-font-size\`: text size of the ladder and the chart
 - \`--db-muted\` and \`--db-line\`: titles and the axis of the chart, and the lines next to them
-- \`--db-focus\`: outline of what has keyboard focus`,
+- \`--db-focus\`: outline of what has keyboard focus
+
+Green and red look alike to many color-blind people. Blue and orange do not. \`light-dark()\` needs Chrome 123, Firefox 120 or Safari 17.5:
+
+\`\`\`css
+:root {
+  --db-bid: light-dark(#1d4fd8, #7aa7ff);
+  --db-ask: light-dark(#b45309, #e0932f);
+}
+\`\`\``,
   },
   { path: "depthbook/testing", files: ["testing.ts"] },
 ];
@@ -35,7 +44,7 @@ declare const view: OrderBookView;
 declare const status: SyncStatus;
 declare const row: LadderRow;
 declare const getRowProps: LadderModel["getRowProps"];
-declare const feed: MockFeed;
+declare const demo: DemoMarket;
 declare const replay: Replay;
 declare const message: string;
 declare const socket: Socket;
@@ -57,7 +66,7 @@ function declaration(code: string) {
     const body = / \{\n(?: {4}.*\n)+ {2}\}/g;
     return code
       .slice(0, code.indexOf("\n}\n") + 2)
-      .replace(/^( +readonly \w+\?: .*) \| undefined;$/gm, "$1;")
+      .replace(/^( +readonly [\w"-]+\?: .*) \| undefined;$/gm, "$1;")
       .replace(comment, "")
       .replace(body, ";");
   }
@@ -92,7 +101,8 @@ function entriesOf(source: string): Entry[] {
     /^export (?:interface|class|type|(?:async )?function|const) (\w+)/gm,
   )) {
     const entry = entries.find((candidate) => candidate.name === name);
-    if (!entry?.example && !entry?.text.endsWith("@internal")) {
+    // Editors strike out a deprecated name, and nobody should find it here.
+    if (!entry?.example && !/@internal$|@deprecated /.test(entry?.text ?? "")) {
       throw new Error(`${name} needs a doc comment with an @example`);
     }
   }

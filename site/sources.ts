@@ -50,7 +50,11 @@ function lossy(adapter: Adapter): Adapter {
         parse(text) {
           const frames = scout.parse(text);
           const book = victim;
-          if (!book || frames === "closing" || !frames.some((frame) => isNearTop(book, frame))) {
+          if (
+            !book ||
+            typeof frames === "string" ||
+            !frames.some((frame) => isNearTop(book, frame))
+          ) {
             return feed.parse(text);
           }
           victim = undefined;

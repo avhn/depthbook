@@ -409,7 +409,7 @@ test("a refusal that arrives as an answer counts too", async () => {
 test("a wait that the exchange asks for outlives the connection", async () => {
   const { book, requests, change, gone, sockets, advance, open } = await live();
   const delays: number[] = [];
-  book.on("resync", ({ delay }) => delays.push(delay));
+  book.on("resync", ({ delayMs }) => delays.push(delayMs));
   change(0, 12, gone(1000, 950));
   requests[1]!.refuse(new BookError("transport", "Busy", { retryAfterMs: 600_000 }));
   await Promise.resolve();
@@ -492,7 +492,7 @@ test("a short wait does not bring the next check forward", async () => {
 test("a request of an earlier connection has no say in the next one", async () => {
   const { book, requests, change, gone, open, sockets } = await live();
   const delays: number[] = [];
-  book.on("resync", ({ delay }) => delays.push(delay));
+  book.on("resync", ({ delayMs }) => delays.push(delayMs));
   change(0, 12, gone(1000, 950));
   book.close();
   book.start();
@@ -533,7 +533,7 @@ test("an answer that restarts the book has no say in it", async () => {
     scheduler: time.scheduler,
     transport,
   });
-  book.on("resync", ({ delay }) => delays.push(delay));
+  book.on("resync", ({ delayMs }) => delays.push(delayMs));
   book.start();
   open(0);
   await Promise.resolve();

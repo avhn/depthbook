@@ -2,7 +2,7 @@
 // Bun runs all other tests on the sources. This one imports the built package by its name and
 // talks to a WebSocket server on this computer, with nothing simulated in between.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -16,7 +16,7 @@ import {
   readOrderBook,
   streamOrderBook,
 } from "depthbook";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 
 const run = promisify(execFile);
 
@@ -97,7 +97,7 @@ test("a script ends by itself after its last line", async () => {
 });
 
 test("the simulated market needs no network", async () => {
-  const { bids } = await readOrderBook(createMockFeed().options, { levels: 5 });
+  const { bids } = await readOrderBook(createDemoMarket().options, { levels: 5 });
   assert.equal(bids.length, 5);
 });
 
@@ -109,6 +109,28 @@ test("the command line runs", async () => {
     code: 2,
     stderr: /^Unknown exchange "nowhere"/,
   });
+  // Older versions of Node.js have none.
+  const without = ["--no-experimental-websocket", command, "okx", "BTC-USDT"];
+  await assert.rejects(run(process.execPath, without), {
+    code: 2,
+    stderr: "depthbook needs Node.js 22 or newer\n",
+  });
+});
+
+test("the command line goes on when nobody listens to its complaints", async () => {
+  const line = "dist/cli.js okx BTC-USDT -g 5000 --watch --json -i 0.01";
+  const child = spawn(process.execPath, ["--import", "./tests/fake-okx.ts", ...line.split(" ")], {
+    cwd: new URL("..", import.meta.url),
+    env: { ...process.env, OKX: "deep steady" },
+  });
+  child.stderr.destroy();
+  let lines = 0;
+  for await (const part of child.stdout) {
+    lines += part.toString().split("\n").length - 1;
+    if (lines > 3) break;
+  }
+  assert.ok(lines > 3, `It has ended after ${lines} lines`);
+  child.kill();
 });
 
 test("CommonJS gets the same library", () => {

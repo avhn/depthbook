@@ -33,7 +33,7 @@ export type TestFailure = Exclude<ErrorCode, "listener" | "timeout">;
  * changed and all listeners have heard about it. In a test of a component, wrap the call in `act`.
  * If a listener calls one, that change comes after the current one, once everybody has heard it.
  * @example
- * const crash = ({ set }: TestMarket) => set({ bids: [["1", "1"]], asks: [["2", "1"]] });
+ * const halve = ({ set }: TestMarket) => set({ bids: [["50", "2"]], asks: [["51", "1"]] });
  */
 export interface TestMarket {
   /** Pass it to a component or function that opens a book of its own. Any number can use it. */
@@ -46,8 +46,9 @@ export interface TestMarket {
   /** Break every connection until you call `recover`. Books hide their prices, and their status
    * has a `BookError` with this code. Each further call is another failed attempt, except after
    * `rejected`, when the book has stopped. A book that starts while the market fails tells its
-   * `error` listeners before `start` returns, so add them first. Do not start it again in such a
-   * listener: it would fail at once, without end. */
+   * `error` listeners before `start` returns, so add them first. A component adds its own only
+   * once it has mounted, so render it before you call this. Do not start the book again in an
+   * `error` listener: it would fail at once, without end. */
   readonly fail: (code: TestFailure, reason?: string) => void;
   /** Let books connect again, without the wait between two attempts. After `rejected`, a book also
    * needs `start()`. */
@@ -264,12 +265,12 @@ export function createReplay(options?: ReplayOptions): Replay {
 }
 /** A simulated market and its controls.
  * @example
- * feed.setRate(30);
- * feed.injectGap();
+ * demo.setRate(30);
+ * demo.dropUpdate();
  */
-export interface MockFeed {
+export interface DemoMarket {
   /** Pass it to `createOrderBook` or to a hook. */
-  readonly options: OrderBookOptions<"MOCK">;
+  readonly options: OrderBookOptions<"DEMO">;
   /** Updates per second, a positive integer. 12 at first. */
   readonly setRate: (rate: number) => void;
   /** Largest price move per update, a positive integer. 2 at first. */
@@ -278,13 +279,13 @@ export interface MockFeed {
    * market connects too fast to see how your app looks while it waits. */
   readonly setLatency: (milliseconds: number) => void;
   /** Lose the next update. The book notices, hides its prices and recovers. */
-  readonly injectGap: () => void;
+  readonly dropUpdate: () => void;
 }
-/** Options of `createMockFeed`.
+/** Options of `createDemoMarket`.
  * @example
- * const options: MockFeedOptions = { random: () => 0.5 };
+ * const options: DemoMarketOptions = { random: () => 0.5 };
  */
-export interface MockFeedOptions {
+export interface DemoMarketOptions {
   /** Numbers from 0 up to but not including 1, `Math.random` by default. With numbers of your own,
    * the market is the same every time. */
   readonly random?: (() => number) | undefined;
@@ -292,18 +293,18 @@ export interface MockFeedOptions {
 /** Simulate a market without a network: 240 levels per side that drift at random. It is for demos
  * and for development. In a test, `createTestMarket` has the prices that you choose.
  * @example
- * const feed = createMockFeed();
- * const book = createOrderBook(feed.options);
+ * const demo = createDemoMarket();
+ * const book = createOrderBook(demo.options);
  * book.start();
  */
-export function createMockFeed({ random = Math.random }: MockFeedOptions = {}): MockFeed {
+export function createDemoMarket({ random = Math.random }: DemoMarketOptions = {}): DemoMarket {
   let rate = 12,
     volatility = 2,
     latency = 0,
     skip = false;
-  const adapter = defineAdapter<"MOCK">({
+  const adapter = defineAdapter<"DEMO">({
     name: "Simulated",
-    connect: () => ({ url: "mock:", parse: (text) => [JSON.parse(text) as Frame] }),
+    connect: () => ({ url: "demo:", parse: (text) => [JSON.parse(text) as Frame] }),
     sequence: (prev, d) => (d.seq === prev + 1 ? "apply" : "gap"),
   });
   const transport: Transport = {
@@ -389,7 +390,7 @@ export function createMockFeed({ random = Math.random }: MockFeedOptions = {}): 
     },
   };
   return {
-    options: { adapter, symbol: "MOCK", transport },
+    options: { adapter, symbol: "DEMO", transport },
     setRate(value) {
       rate = positive(value, "rate");
     },
@@ -400,8 +401,21 @@ export function createMockFeed({ random = Math.random }: MockFeedOptions = {}): 
       // A longer timer than this would run at once.
       latency = value === 0 ? 0 : Math.min(positive(value, "latency"), 2 ** 31 - 1);
     },
-    injectGap() {
+    dropUpdate() {
       skip = true;
     },
   };
+}
+/** The simulated market under its name before 0.9.0.
+ * @deprecated Use `DemoMarket`. Goes in 1.0.0. */
+export interface MockFeed extends DemoMarket {
+  /** @deprecated Use `dropUpdate`. Goes in 1.0.0. */
+  readonly injectGap: () => void;
+}
+/** @deprecated Use `DemoMarketOptions`. Goes in 1.0.0. */
+export type MockFeedOptions = DemoMarketOptions;
+/** @deprecated Use `createDemoMarket`. Goes in 1.0.0. */
+export function createMockFeed(options?: MockFeedOptions): MockFeed {
+  const demo = createDemoMarket(options);
+  return { ...demo, injectGap: demo.dropUpdate };
 }

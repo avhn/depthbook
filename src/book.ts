@@ -269,6 +269,16 @@ export class Book {
     return Math.min(this.bids.left(), this.asks.left());
   }
 
+  // Whether every level is the same, also those that no view shows. Only the digits can differ.
+  equals(other: Book) {
+    const [one, two] = [this, other].map(({ bids, asks }) =>
+      JSON.stringify(
+        [bids, asks].map((side) => Array.from(side.top(Infinity), (level) => level.map(canonical))),
+      ),
+    );
+    return one === two;
+  }
+
   checksum(calculate: (bids: readonly Level[], asks: readonly Level[]) => number) {
     return calculate([...this.bids.top(25)], [...this.asks.top(25)]);
   }

@@ -7,7 +7,7 @@ import {
   type StreamedOrderBook,
   type StreamOptions,
 } from "depthbook";
-import { createMockFeed } from "depthbook/testing";
+import { createDemoMarket } from "depthbook/testing";
 import { adapter, clock, frame, network } from "./helper.js";
 
 /** Let everything that waits for a promise go on. */
@@ -22,7 +22,7 @@ function market(intervalMs?: number) {
   const options = { adapter, symbol: "X", scheduler, transport: net.transport, intervalMs };
   function expectNothingLeft() {
     expect(net.sockets.filter((socket) => !socket.closed)).toEqual([]);
-    // Telling nobody that the book is closed takes one more frame.
+    // Nobody can cancel a display frame that has been asked for.
     time.advance(16);
     expect(time.tasks.size).toBe(0);
   }
@@ -105,7 +105,7 @@ test("gives up when the time is over and says what went wrong last", async () =>
   await settle();
   expect(broken.result.error).toMatchObject({
     code: "timeout",
-    message: "test X: No prices in 3000 ms. test X: Socket closed (1006)",
+    message: "test X: No prices in 3000 ms. Connection closed (1006)",
     cause: { code: "transport" },
   });
   broken.expectNothingLeft();
@@ -237,6 +237,24 @@ test("a signal that lives on has forgotten what was done", async () => {
   await iterator.return!();
   expect(added).toHaveBeenCalledTimes(2);
   expect(removed.mock.calls).toEqual(added.mock.calls);
+});
+
+test("a loop in a hidden tab goes on without a display frame", async () => {
+  const { scheduler, tasks, open, send, advance, next, iterator } = following();
+  Object.assign(scheduler, { frame: () => () => {} });
+  let turn = next();
+  await settle();
+  open(0);
+  for (let seq = 1; seq < 5; seq++) {
+    send(0, frame(seq));
+    advance(16);
+    await settle();
+    expect(bestBid(turn)).toBe(String(seq));
+    turn = next();
+  }
+  send(0, frame(5));
+  await iterator.return!();
+  expect(tasks.size).toBe(0);
 });
 
 test("a loop in a hidden tab hears about a failure without a display frame", async () => {
@@ -467,14 +485,14 @@ test("a loop throws when the exchange refuses the market", async () => {
 });
 
 test("both work with the simulated market", async () => {
-  const feed = createMockFeed({ random: () => 0.5 });
+  const feed = createDemoMarket({ random: () => 0.5 });
   feed.setRate(200);
   const { asks } = await readOrderBook(feed.options, { levels: 3 });
   expect(asks).toHaveLength(3);
   const seen: (string | null)[] = [];
   for await (const { error } of streamOrderBook(feed.options)) {
     seen.push(error && error.code);
-    if (seen.length === 1) feed.injectGap();
+    if (seen.length === 1) feed.dropUpdate();
     if (error) break;
   }
   expect(seen.at(-1)).toBe("gap");

@@ -59,11 +59,12 @@ test("a book has its prices when start returns, and listeners hear of a change a
 test("without prices, a book waits for the first ones", () => {
   const market = createTestMarket();
   render(<Quote market={market.options} />);
-  expect(shown()).toEqual(["snapshot -"]);
+  expect(shown()).toEqual(["connecting -"]);
   act(() => market.fail("transport"));
   expect(shown()).toEqual(["resyncing -"]);
+  // The book is connected again, but not back yet.
   act(() => market.recover());
-  expect(shown()).toEqual(["snapshot -"]);
+  expect(shown()).toEqual(["resyncing -"]);
   act(() => market.set({ bids: [], asks: [] }));
   expect(shown()).toEqual(["live -"]);
   act(() => market.set(prices));
@@ -108,7 +109,7 @@ test("each further failure is another attempt", () => {
     error: { code: "transport", message: "Test TEST: Socket closed" },
   });
   for (let attempt = 3; attempt < 12; attempt++) market.fail("stale");
-  expect(book.getSnapshot().status).toMatchObject({ attempt: 11, delay: 15000 });
+  expect(book.getSnapshot().status).toMatchObject({ attempt: 11, delayMs: 15000 });
   market.recover();
   expect([state(book), ask(book)]).toEqual(["live", "101"]);
   market.fail("checksum");

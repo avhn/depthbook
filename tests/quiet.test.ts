@@ -81,7 +81,7 @@ test("a second connection takes over from a quiet one without a visible break", 
   const before = book.getSnapshot();
   open(1);
   expect(book.getSnapshot()).toBe(before);
-  send(1, frame(1, { bids: [["8", "1"]] }));
+  send(1, frame(1, { ts: 102, bids: [["8", "1"]] }));
   expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
   expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 1, updates: 2 });
   expect(book.getView().bids[0]?.price).toBe("8");
@@ -90,7 +90,7 @@ test("a second connection takes over from a quiet one without a visible break", 
   expect(book.getSnapshot().updates).toBe(2);
   send(1, frame(2));
   expect(book.getSnapshot()).toMatchObject({ seq: 2, updates: 3 });
-  expect(states).toEqual(["connecting", "buffering", "snapshot", "replaying", "live"]);
+  expect(states).toEqual(["connecting", "live"]);
   expect(errors).toEqual([]);
 });
 
@@ -137,8 +137,50 @@ test("a snapshot that empties the market counts as a change", () => {
   send(1, frame(1, { ts: 200 }));
   expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
   expect(book.getView().bids).toEqual([]);
-  send(1, frame(2, { ts: 300 }));
+  send(1, frame(2, { ts: 301 }));
   expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+});
+
+test("a second connection with the same time takes over only with the same levels", () => {
+  const { book, open, send, pass, sockets } = session();
+  open(0);
+  send(0, frame(1));
+  // Two changes in one millisecond, and the other server has only heard of the first.
+  send(0, frame(2, { ts: 101, bids: [["9", "5"]] }));
+  pass(100);
+  open(1);
+  send(1, frame(1));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  expect(book.getView().bids[0]?.size).toBe("5");
+  send(1, frame(2, { ts: 101, bids: [["9", "5"]] }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+  expect(book.getView().bids[0]?.size).toBe("5");
+});
+
+test("the same levels are the same in other digits", () => {
+  const { open, send, pass, sockets } = session();
+  open(0);
+  send(0, frame(1, { bids: [["9.0", "5"]] }));
+  pass(100);
+  open(1);
+  send(1, frame(1, { bids: [["9", "5.00"]] }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
+});
+
+test("levels that a view leaves out count for that too", () => {
+  const { book, open, send, pass, sockets } = session({ depthLimit: 1 });
+  const bids = (size: string): Frame["bids"] => [
+    ["9", "1"],
+    ["8", size],
+  ];
+  open(0);
+  send(0, frame(1, { bids: bids("2") }));
+  pass(100);
+  open(1);
+  send(1, frame(1, { bids: bids("1") }));
+  expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
+  send(0, frame(2, { bids: [["9", "0"]] }));
+  expect(book.getView().bids[0]).toMatchObject({ price: "8", size: "2" });
 });
 
 test("a check from a server that lags does not take prices back", () => {
@@ -153,9 +195,9 @@ test("a check from a server that lags does not take prices back", () => {
   // A heartbeat has a newer time, but says nothing about the levels.
   send(1, frame(2, { ts: 500, bids: [], asks: [] }));
   expect(sockets.map((socket) => socket.closed)).toEqual([false, false]);
-  send(1, frame(3, { ts: 102 }));
+  send(1, frame(3, { ts: 103 }));
   expect(sockets.map((socket) => socket.closed)).toEqual([true, false]);
-  expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 3, ts: 102 });
+  expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 3, ts: 103 });
 });
 
 test("a market that stays quiet is checked less and less often", () => {
@@ -231,15 +273,15 @@ test("a book that cannot be checked three times in a row starts over", () => {
   send(4, frame(3, { bids: [], asks: [] }));
   pass(1600, "pong", 4);
   fail();
-  expect(errors).toEqual(["transport: test X: Socket closed (1006)"]);
-  expect(states.slice(-3)).toEqual(["live", "error", "resyncing"]);
+  expect(errors).toEqual(["transport: test X: Connection closed (1006)"]);
+  expect(states).toEqual(["connecting", "live", "resyncing"]);
   expect(book.getView().bids).toEqual([]);
   expect(sockets.map((socket) => socket.closed)).not.toContain(false);
 });
 
 test("a change counts before anybody hears of it", () => {
   const { book, scheduler, send, pass, sockets, errors } = checking();
-  // These listeners run after every single change, so in the middle of a message.
+  // These listeners run after every single message, before anything else happens.
   Object.assign(scheduler, { frame: (run: () => void) => run() });
   const fail = () => sockets.at(-1)!.onclose?.({ code: 1006 });
   fail();
@@ -360,7 +402,7 @@ test("closing or losing the book during a check ends both connections", () => {
   const lost = checking();
   lost.sockets[0]!.onclose?.({ code: 1001, reason: "going away" });
   expect(lost.sockets.map((socket) => socket.closed)).toEqual([true, true]);
-  expect(lost.errors).toEqual(["transport: test X: Socket closed (1001 going away)"]);
+  expect(lost.errors).toEqual(["transport: test X: Connection closed (1001 going away)"]);
   lost.advance(250);
   expect(lost.sockets).toHaveLength(3);
 
@@ -440,7 +482,7 @@ async function quietStart(...later: number[]) {
   expect(all.sockets[0]!.sent).toEqual([]);
   await Promise.resolve();
   expect(all.sockets[0]!.sent).toEqual(['{"method":"LIST_SUBSCRIPTIONS","id":1}']);
-  expect(all.book.getSnapshot().status.state).toBe("replaying");
+  expect(all.book.getSnapshot().status.state).toBe("connecting");
   return all;
 }
 
@@ -448,7 +490,7 @@ test("a quiet Binance pair is live once the exchange answers after the snapshot"
   const { book, send, errors } = await quietStart();
   // This one is in the snapshot already, so it does not answer the question.
   send(0, change(8, 9));
-  expect(book.getSnapshot().status.state).toBe("replaying");
+  expect(book.getSnapshot().status.state).toBe("connecting");
   send(0, listed);
   expect(book.getSnapshot()).toMatchObject({ status: { state: "live" }, seq: 10 });
   expect(book.getView().bids[0]?.price).toBe("19");
@@ -539,7 +581,7 @@ test("a live book pings every 15 seconds, or twice within a shorter deadline", (
 });
 
 test("a message that a listener brings forward waits for its turn", async () => {
-  // These listeners run after every single change, so in the middle of a message.
+  // These listeners run after every single message, before anything else happens.
   const immediate = { frame: (run: () => void) => run() };
 
   const gap = session(
@@ -620,13 +662,21 @@ test("a check that lags may catch up with the book", async () => {
 
 /** A Binance book that got one update early, and receives another message during the replay. */
 async function interrupted(early: number, message: unknown) {
+  let isEarly = true;
+  const eager: typeof binance = {
+    ...binance,
+    sequence(...values) {
+      if (isEarly) {
+        isEarly = false;
+        all.send(0, message);
+      }
+      return binance.sequence(...values);
+    },
+  };
   const all = session(
-    { adapter: binance, symbol: "BTCUSDT" },
+    { adapter: eager, symbol: "BTCUSDT" },
     network(() => Promise.resolve({ lastUpdateId: 10, bids: [["19", "1"]], asks: [] })),
   );
-  all.book.on("status", ({ state }) => {
-    if (state === "replaying") all.send(0, message);
-  });
   all.open(0);
   all.send(0, change(early));
   await Promise.resolve();
@@ -643,13 +693,21 @@ test("a message in the middle of the replay waits until the replay is done", asy
 });
 
 test("a book that is closed when its snapshot arrives asks nothing", async () => {
+  const closing: typeof binance = {
+    ...binance,
+    connect(...values) {
+      const feed = binance.connect(...values);
+      const parse = (json: unknown) => {
+        book.close();
+        return feed.snapshot!.parse(json);
+      };
+      return { ...feed, snapshot: { ...feed.snapshot!, parse } };
+    },
+  };
   const { book, open, sockets } = session(
-    { adapter: binance, symbol: "BTCUSDT" },
+    { adapter: closing, symbol: "BTCUSDT" },
     network(() => Promise.resolve({ lastUpdateId: 10, bids: [], asks: [] })),
   );
-  book.on("status", ({ state }) => {
-    if (state === "replaying") book.close();
-  });
   open(0);
   await Promise.resolve();
   expect(book.getSnapshot().status.state).toBe("closed");
@@ -671,7 +729,7 @@ test("without a question to ask, a feed with a requested snapshot waits for an u
   open(0);
   await Promise.resolve();
   expect(sockets[0]!.sent).toEqual([]);
-  expect(book.getSnapshot().status.state).toBe("replaying");
+  expect(book.getSnapshot().status.state).toBe("connecting");
   send(0, frame(2));
   expect(book.getSnapshot().status.state).toBe("live");
 });

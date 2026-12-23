@@ -10,7 +10,7 @@ export interface LadderFormat {
    * shown unchanged. */
   readonly formatPrice?: ((price: string) => string) | undefined;
   /** Receives a size as text, or a running total as a number. */
-  readonly formatSize?: ((quantity: string | number) => string) | undefined;
+  readonly formatSize?: ((size: string | number) => string) | undefined;
 }
 /** How many decimal places to print, each from 0 to 100. Leave one out to print as many as the
  * rows of the view need, without the zeros that some exchanges append.
@@ -57,6 +57,15 @@ export function fixed(value: string | number, digits: number): string {
   return digits ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text;
 }
 
+/** The words of a component, in English where there is no other. @internal */
+export function translate<T extends object>(
+  english: T,
+  labels: { readonly [K in keyof T]?: T[K] | undefined } = {},
+): T {
+  const given = Object.entries(labels).filter(([, word]) => word !== undefined);
+  return { ...english, ...Object.fromEntries(given) };
+}
+
 /** A number in plain digits. JavaScript would print a small one as 1e-7. @internal */
 export function plain(value: number): string {
   if (value < 0) return `-${plain(-value)}`;
@@ -80,7 +89,7 @@ export function createLadderFormat(
   decimals: LadderDecimals = {},
 ): {
   readonly formatPrice: (price: string) => string;
-  readonly formatSize: (quantity: string | number) => string;
+  readonly formatSize: (size: string | number) => string;
 } {
   const pricePlaces = places(view, "price", decimals.price);
   const sizePlaces = places(view, "size", decimals.size);
