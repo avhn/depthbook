@@ -11,7 +11,7 @@ const budgets = {
   kraken: 1900,
   bybit: 1600,
   testing: 7400,
-  react: 11600,
+  react: 12100,
 };
 type Entry = keyof typeof budgets;
 

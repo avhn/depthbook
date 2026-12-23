@@ -29,6 +29,8 @@
   overflow: hidden;
 }
 .db-side {
+  /* Without this, the hidden heading could make the whole page scroll. */
+  position: relative;
   min-width: 0;
 }
 .db-levels:focus-visible {

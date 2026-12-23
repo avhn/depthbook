@@ -2,6 +2,7 @@ import {
   memo,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -154,8 +155,9 @@ export interface LadderProps extends LadderFormat {
   readonly children?: ReactNode;
 }
 
-// A price is never cut off, because the first digits of 0.00001229 are the same in every row. The
-// width is one for all rows of a side, or the columns behind it would not line up.
+// The price is the last to be cut off, because the first digits of 0.00001229 are the same in every
+// row. The width is one for all rows of a side, or the columns behind it would not line up. It is
+// counted in digits, so a long unit after the price can still be too wide for a narrow ladder.
 const columns = {
   display: "grid",
   gridTemplateColumns: "minmax(var(--db-price-width),1fr) repeat(2,minmax(0,1fr))",
@@ -237,6 +239,14 @@ const Row = memo(
     hasEqualValues(option, nextOption),
 );
 
+/** Whether an element has the focus, or gets it back with the window. @internal */
+export function isActiveElement(element: Element) {
+  return (element.getRootNode() as Document | ShadowRoot).activeElement === element;
+}
+
+// Before the browser paints. React 18 warns about that on a server, where nothing is painted.
+const useScrollEffect = typeof document === "undefined" ? useEffect : useLayoutEffect;
+
 interface Press {
   /** Of the pointer. A mouse and a finger can be down at the same time. */
   readonly id: number;
@@ -280,22 +290,38 @@ function Side({
   const [distance, setDistance] = useState(0);
   const maxDistance = Math.max(0, levels.length * rowHeight - height);
   const page = Math.floor(height / rowHeight) || 1;
-  const overscan = 3;
-  const scrolled = Math.min(distance, maxDistance);
-  const start = Math.max(0, Math.floor(scrolled / rowHeight) - overscan);
-  // Overscan on both sides, plus one row for a viewport that starts partway through a row.
-  const end = Math.min(levels.length, start + Math.ceil(height / rowHeight) + 2 * overscan + 1);
 
   // The price that the keyboard has reached. Its row moves with it.
   const [cursor, setCursor] = useState<string>();
   const active = levels.findIndex(({ price }) => price === cursor);
-  const activeTop = active * rowHeight - scrolled;
-  const isActiveVisible = active >= 0 && activeTop > -rowHeight && activeTop < height;
-  // Where it was last, for the time after its price is gone.
-  const lastActive = useRef(-1);
-  useEffect(() => {
-    if (active >= 0) lastActive.current = active;
-  }, [active]);
+  // Its last row, for the time after the price is gone.
+  const [lastActive, setLastActive] = useState(-1);
+  if (active >= 0 && active !== lastActive) setLastActive(active);
+  const place = active < 0 ? lastActive : active;
+  // After a key, the list keeps that row in view until somebody scrolls, presses or leaves.
+  const [isFollowing, setIsFollowing] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  // Where the list is by now, and whether it still follows. After an event, React 18 can render an
+  // update of the book first, with the state from before.
+  const position = useRef(0);
+  const follows = useRef(false);
+  // Whether the focus has been somewhere else on the page.
+  const hasLeft = useRef(true);
+
+  // As close to where somebody has left the list as the row allows.
+  const nearest = (index: number, from: number) =>
+    Math.max((index + 1) * rowHeight - height, Math.min(from, index * rowHeight));
+  const wanted = isFollowing && place >= 0 ? nearest(place, distance) : distance;
+  const scrolled = Math.max(0, Math.min(wanted, maxDistance));
+  const overscan = 3;
+  const start = Math.max(0, Math.floor(scrolled / rowHeight) - overscan);
+  // Overscan on both sides, plus one row for a viewport that starts partway through a row.
+  const end = Math.min(levels.length, start + Math.ceil(height / rowHeight) + 2 * overscan + 1);
+
+  function isActiveInView(from: number) {
+    const top = active * rowHeight - from;
+    return active >= 0 && top > -rowHeight && top < height;
+  }
   const id = useId();
 
   // What the pointer went down on. By the time it goes up, the row can be somewhere else.
@@ -308,6 +334,53 @@ function Side({
     if (!levels.length) spoil();
   }, [levels]);
 
+  // In a reversed container the number is negative. Beyond the end of a list, where Safari can
+  // pull it, the sign is the other one.
+  const measure = (element: Element) =>
+    Math.max(0, isUpward ? -element.scrollTop : element.scrollTop);
+  function scrollTo(next: number) {
+    // Not scrollIntoView, because that can move the page as well.
+    const element = list.current!;
+    element.scrollTop = isUpward ? -next : next;
+    // A browser rounds it.
+    position.current = measure(element);
+  }
+  useScrollEffect(() => {
+    const element = list.current!;
+    // A hidden list says 0 and does not scroll. It gets its place back.
+    if (!element.clientHeight) return;
+    // Without a listener there is no price to follow.
+    if (!onSelectLevel) follows.current = false;
+    const now = measure(element);
+    // The browser moves a list to its start when that moves in the page, and to its end when that
+    // comes closer. It still follows the keyboard then.
+    if (follows.current && (now < 1 || now > maxDistance - 1)) position.current = now;
+    else notice(element);
+    if (!follows.current) {
+      // The rows are still those around the price.
+      if (isFollowing) unfollow();
+    } else if (position.current !== scrolled) scrollTo(scrolled);
+  });
+  function follow() {
+    follows.current = true;
+    setIsFollowing(true);
+  }
+  function unfollow() {
+    follows.current = false;
+    setDistance(position.current);
+    setIsFollowing(false);
+  }
+
+  // See whether somebody has scrolled. The event can come late, or never if React was not there.
+  function notice(element: Element) {
+    const now = measure(element);
+    // The list has scrolled by itself.
+    if (Math.abs(now - position.current) < 1) return;
+    position.current = now;
+    spoil();
+    unfollow();
+  }
+
   function find(target: EventTarget) {
     const price = (target as Element).closest("[data-price]")?.getAttribute("data-price");
     return levels.find((level) => level.price === price);
@@ -319,12 +392,16 @@ function Side({
     onSelectLevel!({ ...level, side });
   }
   function release({ clientX, clientY }: MouseEvent) {
+    notice(list.current!);
     const { level, x, y } = press.current!;
     spoil();
     if (Math.hypot(clientX - x, clientY - y) < 10) select(level);
   }
   const pointer = onSelectLevel && {
     onPointerDown(event: PointerEvent) {
+      notice(list.current!);
+      // Nothing scrolls away from under a pointer.
+      unfollow();
       if (!event.isPrimary) return;
       press.current = {
         id: event.pointerId,
@@ -356,19 +433,25 @@ function Side({
     },
     onContextMenu: spoil,
     // This can scroll the page as well as the list.
-    onWheel: spoil,
+    onWheel() {
+      spoil();
+      unfollow();
+    },
   };
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    // A shortcut of the browser or of the app.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    notice(event.currentTarget);
     if (onSelectLevel && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       // Nothing if the price is gone or out of sight. Its neighbor would be another one.
-      if (isActiveVisible && !event.repeat) onSelectLevel({ ...levels[active]!, side });
+      if (isActiveInView(follows.current ? scrolled : position.current) && !event.repeat)
+        onSelectLevel({ ...levels[active]!, side });
       return;
     }
     const down = isUpward ? -1 : 1;
-    const known = active < 0 ? lastActive.current : active;
-    const from = onSelectLevel ? known : distance / rowHeight;
+    const from = onSelectLevel ? place : position.current / rowHeight;
     const targets: Record<string, number> = {
       Home: isUpward ? Infinity : 0,
       End: isUpward ? 0 : Infinity,
@@ -380,16 +463,16 @@ function Side({
     const target = targets[event.key];
     if (typeof target !== "number") return;
     event.preventDefault();
+    spoil();
     const index = Math.max(0, Math.min(target, levels.length - 1));
-    let next = index * rowHeight;
     if (onSelectLevel) {
       setCursor(levels[index]?.price);
-      // Scroll only as far as it takes to see the whole row.
-      next = Math.max(next + rowHeight - height, Math.min(distance, next));
+      setDistance(Math.min(nearest(index, position.current), maxDistance));
+      follow();
+      return;
     }
-    next = Math.min(next, maxDistance);
-    event.currentTarget.scrollTop = isUpward ? -next : next;
-    setDistance(next);
+    scrollTo(Math.min(index * rowHeight, maxDistance));
+    unfollow();
   }
 
   const mounted = rows(view, side, format, start, end);
@@ -438,24 +521,35 @@ function Side({
         <span role={heading}>{labels.total}</span>
       </div>
       <div
+        ref={list}
         className="db-levels"
         role={onSelectLevel ? "listbox" : "rowgroup"}
         tabIndex={0}
         aria-label={label}
         aria-activedescendant={
-          onSelectLevel && isActiveVisible ? id + levels[active]!.price : undefined
+          onSelectLevel && isActiveInView(scrolled) ? id + levels[active]!.price : undefined
         }
         onKeyDown={navigate}
         onScroll={(event) => {
-          spoil();
-          // In a reversed container the distance is negative.
-          setDistance(Math.abs(event.currentTarget.scrollTop));
+          notice(event.currentTarget);
+        }}
+        onFocus={({ currentTarget }) => {
+          // Back from another window, the list stays as it was.
+          if (onSelectLevel && hasLeft.current && currentTarget.matches(":focus-visible")) follow();
+          hasLeft.current = false;
+        }}
+        onBlur={({ currentTarget }) => {
+          if (isActiveElement(currentTarget)) return;
+          hasLeft.current = true;
+          unfollow();
         }}
         {...pointer}
         style={{
           ...gutter,
           height,
           overflow: "auto",
+          // On a page that scrolls smoothly, every step on the way would look like somebody's own.
+          scrollBehavior: "auto",
           display: "flex",
           flexDirection: isUpward ? "column-reverse" : "column",
         }}

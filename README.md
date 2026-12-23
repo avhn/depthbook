@@ -233,7 +233,7 @@ Minified and gzipped, without React:
 | --------------------------------------- | ------------: |
 | `depthbook`                             |        6.8 kB |
 | One exchange                            | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core   |       11.5 kB |
+| `depthbook/react`, including the core   |       12.0 kB |
 | `depthbook/testing`, including the core |        7.3 kB |
 
 With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.

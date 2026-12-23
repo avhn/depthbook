@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, type RenderOptions } from "@testing-library/react";
+import { flushSync } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { createOrderBook, type OrderBookView, type PriceLevel } from "depthbook";
 import { OrderBookLadder, type LadderLevel, type LadderProps } from "depthbook/react";
@@ -36,12 +37,12 @@ const many = viewOf(range(1000, 200, -1), range(1001, 200, 1));
 const blank = viewOf([], []);
 
 /** A ladder whose rows can be selected, and what has been selected so far. */
-function selecting(view = few, props: Partial<LadderProps> = {}) {
+function selecting(view = few, props: Partial<LadderProps> = {}, options: RenderOptions = {}) {
   const selected: LadderLevel[] = [];
   const ui = (next: OrderBookView) => (
     <OrderBookLadder view={next} onSelectLevel={(level) => selected.push(level)} {...props} />
   );
-  const root = render(ui(view));
+  const root = render(ui(view), options);
   const show = (next: OrderBookView) => root.rerender(ui(next));
   const list = (name: "Bids" | "Asks") => root.getByRole("listbox", { name });
   const row = (price: number) => root.container.querySelector(`[data-price="${price}"]`)!;
@@ -100,6 +101,7 @@ for (const [name, pointer] of [
       lift(row(97), { ...pointer, ...moved });
     }
     fireEvent.pointerDown(row(98), pointer);
+    list("Bids").scrollTop = 1;
     fireEvent.scroll(list("Bids"));
     lift(row(98), pointer);
     fireEvent.pointerDown(row(98), pointer);
@@ -310,6 +312,424 @@ test("a price that has been scrolled away is not selected until the keyboard is 
   expect(reached(bids)).toBe("993");
 });
 
+/** The same market with the best bid at another price. */
+const bidding = (best: number, without?: number) =>
+  viewOf(
+    range(best, 200, -1).filter((price) => price !== without),
+    range(best + 1, 200, 1),
+  );
+
+/** Five of 200 bids are in view, and the keyboard has reached the first one below them. */
+function following(options?: RenderOptions) {
+  const all = selecting(bidding(1000), { height: 100, rowHeight: 20 }, options);
+  const bids = all.list("Bids");
+  act(() => bids.focus());
+  fireEvent.keyDown(bids, { key: "Home" });
+  fireEvent.keyDown(bids, { key: "PageDown" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 20]);
+  return { ...all, bids };
+}
+
+test("the list follows the price that the keyboard has reached, and comes back with it", () => {
+  const { bids, show, selected } = following();
+  show(bidding(1010));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 220]);
+  // The browser reports that too, and it must not look like somebody who scrolls.
+  fireEvent.scroll(bids);
+  show(bidding(1020));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 420]);
+  show(bidding(1000));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 20]);
+  show(bidding(995));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 0]);
+
+  // Without the price, the list stands still.
+  show(bidding(1010));
+  show(bidding(1010, 995));
+  expect([reached(bids), bids.scrollTop]).toEqual([null, 220]);
+  show(bidding(1030, 995));
+  expect([reached(bids), bids.scrollTop]).toEqual([null, 220]);
+  fireEvent.keyDown(bids, { key: "Enter" });
+  expect(selected).toEqual([]);
+  show(blank);
+  show(bidding(1020));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 420]);
+});
+
+for (const [name, interrupt] of [
+  ["a wheel", (bids: HTMLElement) => fireEvent.wheel(bids)],
+  ["a pointer", (bids: HTMLElement) => fireEvent.pointerDown(bids, mouse)],
+  ["another element with the focus", (bids: HTMLElement) => act(() => bids.blur())],
+  ["a scrollbar", (bids: HTMLElement) => fireEvent.scroll(bids, { target: { scrollTop: 222 } })],
+  [
+    "a scroll to the start",
+    (bids: HTMLElement) => fireEvent.scroll(bids, { target: { scrollTop: 0 } }),
+  ],
+] as const)
+  test(`${name} ends that, and the next key begins it again`, () => {
+    const { bids, show } = following();
+    show(bidding(1010));
+    interrupt(bids);
+    const { scrollTop } = bids;
+    show(bidding(1015));
+    fireEvent.scroll(bids);
+    expect(bids.scrollTop).toBe(scrollTop);
+    act(() => bids.focus());
+    fireEvent.keyDown(bids, { key: "ArrowDown" });
+    expect([reached(bids), bids.scrollTop]).toEqual(["994", 340]);
+    show(bidding(1020));
+    expect([reached(bids), bids.scrollTop]).toEqual(["994", 440]);
+  });
+
+test("a key scrolls no further than it has to, from where the list is by now", () => {
+  const { bids, show } = following();
+  show(bidding(1010));
+  // The row above is in view already.
+  fireEvent.keyDown(bids, { key: "ArrowUp" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["996", 220]);
+});
+
+test("the keyboard brings the list back to its price, but only if there is one", () => {
+  const { bids, show, list } = following();
+  // Another window has the focus for a while. The list keeps it in this one.
+  fireEvent.blur(bids);
+  show(bidding(1010));
+  expect(bids.scrollTop).toBe(220);
+  const scrollTo = (distance: number, element = bids) => {
+    element.scrollTop = distance;
+    fireEvent.scroll(element);
+  };
+  fireEvent.scroll(bids);
+  scrollTo(1000);
+  act(() => bids.blur());
+  act(() => bids.focus());
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 300]);
+
+  const asks = list("Asks");
+  scrollTo(1000, asks);
+  act(() => asks.focus());
+  show(bidding(1020));
+  expect(asks.scrollTop).toBe(1000);
+  // Otherwise, a page that scrolls smoothly would be a scroll of somebody's own.
+  expect(asks.style.scrollBehavior).toBe("auto");
+});
+
+test("Tab goes to a price that assistive technology has selected", () => {
+  const { list, row } = selecting(bidding(1000), { height: 100, rowHeight: 20 });
+  // A click like that leaves the focus where it was.
+  fireEvent.click(row(998), { detail: 0 });
+  fireEvent.scroll(list("Bids"), { target: { scrollTop: 1000 } });
+  act(() => list("Bids").focus());
+  expect([reached(list("Bids")), list("Bids").scrollTop]).toEqual(["998", 40]);
+});
+
+test("somebody can scroll to where the list has been by itself", () => {
+  const { bids, show, row } = following();
+  show(bidding(1010));
+  fireEvent.scroll(bids);
+  for (const distance of [2000, 220]) {
+    fireEvent.wheel(bids);
+    bids.scrollTop = distance;
+    fireEvent.scroll(bids);
+  }
+  // The first row in view.
+  expect(row(999)).not.toBeNull();
+});
+
+test("a press counts while the browser still reports how the list has scrolled by itself", () => {
+  const { bids, show, row, selected } = following();
+  show(bidding(1010));
+  fireEvent.pointerDown(row(996), mouse);
+  fireEvent.scroll(bids);
+  lift(row(996), mouse);
+  expect(selected.map(({ price }) => price)).toEqual(["996"]);
+});
+
+/** The first and the last price that somebody sees, or nothing where a row is missing. */
+const inView = (list: HTMLElement, rowHeight = 20) => {
+  const from = Math.abs(list.scrollTop);
+  const count = Math.ceil((from + parseInt(list.style.height)) / rowHeight);
+  const rows = [Math.floor(from / rowHeight) + 1, count];
+  return rows.map((place) =>
+    list.querySelector(`[aria-posinset="${place}"]`)?.getAttribute("data-price"),
+  );
+};
+
+for (const [name, interrupt] of [
+  ["a wheel", (bids: HTMLElement) => fireEvent.wheel(bids)],
+  ["a pointer", (bids: HTMLElement) => fireEvent.pointerDown(bids, mouse)],
+  ["a blur", (bids: HTMLElement) => bids.blur()],
+] as const)
+  test(`${name} right after a scroll leaves the rows where the list is`, () => {
+    const { bids, show } = following();
+    act(() => {
+      bids.scrollTop = 2000;
+      // React has not rendered this yet when the next event comes.
+      fireEvent.scroll(bids);
+      interrupt(bids);
+    });
+    expect(inView(bids)).toEqual(["900", "896"]);
+    show(bidding(1010));
+    expect(inView(bids)).toEqual(["910", "906"]);
+  });
+
+test("a scroll whose event has not come yet counts all the same", () => {
+  const { bids, show, selected } = following();
+  bids.scrollTop = 2000;
+  fireEvent.keyDown(bids, { key: "Enter" });
+  expect(selected).toEqual([]);
+  bids.scrollTop = 60;
+  fireEvent.keyDown(bids, { key: "ArrowDown" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["994", 60]);
+  // Nor does the list go back to its row if the book changes first.
+  displace(bids, 2000);
+  show(bidding(1000));
+  expect(bids.scrollTop).toBe(2000);
+  expect(inView(bids)).toEqual(["900", "896"]);
+});
+
+test("Enter right after a scroll does not select what is out of sight by then", () => {
+  const { bids, selected } = following();
+  act(() => {
+    fireEvent.scroll(bids, { target: { scrollTop: 2000 } });
+    fireEvent.keyDown(bids, { key: "Enter" });
+  });
+  expect(selected).toEqual([]);
+});
+
+test("a press does not count if a key has scrolled the list since", () => {
+  const { bids, selected, row } = following();
+  fireEvent.pointerDown(row(996), mouse);
+  fireEvent.keyDown(bids, { key: "End" });
+  lift(bids, mouse);
+  expect(selected).toEqual([]);
+});
+
+test("a press does not count if somebody has scrolled since, even before the event of that", () => {
+  const { bids, selected, row } = following();
+  fireEvent.pointerDown(row(997), mouse);
+  bids.scrollTop = 40;
+  lift(row(997), mouse);
+  expect(selected).toEqual([]);
+});
+
+test("a press counts if the list has moved before it, even without an event of that", () => {
+  const { bids, selected, row } = following();
+  displace(bids, 0);
+  fireEvent.pointerDown(row(998), mouse);
+  lift(row(998), mouse);
+  expect(selected.map(({ price }) => price)).toEqual(["998"]);
+});
+
+test("a key right after a scroll goes on from where the list is", () => {
+  const { bids } = following();
+  act(() => {
+    bids.scrollTop = 60;
+    fireEvent.scroll(bids);
+    fireEvent.keyDown(bids, { key: "ArrowDown" });
+  });
+  expect([reached(bids), bids.scrollTop]).toEqual(["994", 60]);
+
+  const { getByRole } = render(<OrderBookLadder view={many} height={100} rowHeight={20} />);
+  const table = getByRole("rowgroup", { name: "Bids" });
+  act(() => {
+    table.scrollTop = 2000;
+    fireEvent.scroll(table);
+    fireEvent.keyDown(table, { key: "ArrowDown" });
+  });
+  expect(table.scrollTop).toBe(2020);
+});
+
+for (const [name, move, first] of [
+  ["a scroll", (bids: HTMLElement) => fireEvent.scroll(bids, { target: { scrollTop: 2000 } }), 910],
+  ["a wheel", (bids: HTMLElement) => fireEvent.wheel(bids), 1009],
+] as const)
+  test(`an update between ${name} and its render does not move the list`, () => {
+    const { bids, show } = following();
+    act(() => {
+      move(bids);
+      // React 18 renders this first, and only then what comes from the event.
+      flushSync(() => show(bidding(1010)));
+      expect(inView(bids)).toEqual([`${first}`, `${first - 4}`]);
+    });
+    fireEvent.scroll(bids);
+    expect(inView(bids)).toEqual([`${first}`, `${first - 4}`]);
+  });
+
+/** Without a box, a list says that it is at its start and does not scroll. Later it is back where
+ * it was. */
+function hide(list: HTMLElement) {
+  list.style.display = "none";
+  Object.defineProperty(list, "scrollTop", { get: () => 0, set() {}, configurable: true });
+  return () => {
+    list.style.display = "";
+    delete (list as { scrollTop?: number }).scrollTop;
+  };
+}
+
+test("a list that was hidden comes back with its rows", () => {
+  const { bids, show } = following();
+  let unhide = hide(bids);
+  show(bidding(1100));
+  unhide();
+  // Before an update could bring it to its price.
+  fireEvent.wheel(bids);
+  expect(inView(bids)).toEqual(["1099", "1095"]);
+
+  fireEvent.keyDown(bids, { key: "End" });
+  fireEvent.keyDown(bids, { key: "PageUp" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["906", 3880]);
+  unhide = hide(bids);
+  show(bidding(1090));
+  unhide();
+  show(bidding(1080));
+  expect([reached(bids), bids.scrollTop]).toEqual(["906", 3480]);
+});
+
+test("the keyboard works where nothing is laid out, as in the tests of an app", () => {
+  const { selected, list } = selecting(many, { height: 100, rowHeight: 20 });
+  const bids = list("Bids");
+  Object.defineProperty(bids, "clientHeight", { value: 0 });
+  act(() => bids.focus());
+  for (const key of ["Home", "PageDown", "PageDown", "Enter", "End", "Enter", "Home", "Enter"]) {
+    fireEvent.keyDown(bids, { key });
+  }
+  expect(selected.map(({ price }) => price)).toEqual(["990", "801", "1000"]);
+});
+
+test("a list that a smaller book cuts short still follows the keyboard", () => {
+  const { bids, show } = following();
+  fireEvent.keyDown(bids, { key: "End" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["801", 3900]);
+  // There are only 100 bids for a moment, so the browser moves the list to their end.
+  displace(bids, 1900);
+  show(viewOf(range(1000, 100, -1), [1001]));
+  show(bidding(1000));
+  expect([reached(bids), bids.scrollTop]).toEqual(["801", 3900]);
+});
+
+test("a hidden list says that it is at its start, but gets its place back", () => {
+  const { list, show } = selecting(bidding(1000), { height: 100, rowHeight: 20 });
+  const bids = list("Bids");
+  bids.scrollTop = 2000;
+  fireEvent.scroll(bids);
+  const unhide = hide(bids);
+  show(bidding(1001));
+  unhide();
+  expect(inView(bids)).toEqual(["901", "897"]);
+});
+
+/** Set where a list is, without an event. That is what a browser does when it moves in the page. */
+function displace(list: HTMLElement, scrollTop: number) {
+  list.scrollTop = scrollTop;
+}
+
+test("a list that has moved in the page has its rows where it is now", () => {
+  const { list, show, row, selected } = selecting(bidding(1000), { height: 100, rowHeight: 20 });
+  const bids = list("Bids");
+  bids.scrollTop = 2000;
+  fireEvent.scroll(bids);
+  expect(inView(bids)).toEqual(["900", "896"]);
+  fireEvent.pointerDown(row(900), mouse);
+  displace(bids, 0);
+  show(bidding(1001));
+  expect(inView(bids)).toEqual(["1001", "997"]);
+  // Another row is under the pointer now.
+  lift(row(1001), mouse);
+  expect(selected).toEqual([]);
+});
+
+test("a list that has moved in the page still follows the keyboard", () => {
+  const { bids, show } = following();
+  fireEvent.keyDown(bids, { key: "ArrowUp" });
+  displace(bids, 0);
+  show(bidding(1000));
+  // As it was, and not only so far that the row is in view.
+  expect([reached(bids), bids.scrollTop]).toEqual(["996", 20]);
+  fireEvent.keyDown(bids, { key: "ArrowDown" });
+  displace(bids, 0);
+  show(bidding(1010));
+  expect([reached(bids), bids.scrollTop]).toEqual(["995", 220]);
+});
+
+test("a list that somebody has scrolled before React was there keeps its place", () => {
+  const ui = <OrderBookLadder view={many} height={100} rowHeight={20} />;
+  const container = document.body.appendChild(document.createElement("div"));
+  container.innerHTML = renderToString(ui);
+  const bids = container.querySelector<HTMLElement>(".db-levels")!;
+  displace(bids, 2000);
+  render(ui, { container, hydrate: true });
+  expect(bids.scrollTop).toBe(2000);
+  expect(bids.querySelector('[aria-rowindex="102"]')?.textContent).toStartWith("900");
+});
+
+test("a key with a modifier belongs to the browser or to the app", () => {
+  const { bids, selected } = following();
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"]) {
+    for (const key of ["PageDown", "ArrowUp", "End", "Enter", " "]) {
+      const isLeftAlone = fireEvent.keyDown(bids, { key, [modifier]: true });
+      expect([modifier, key, isLeftAlone]).toEqual([modifier, key, true]);
+    }
+  }
+  expect([reached(bids), bids.scrollTop, selected]).toEqual(["995", 20, []]);
+});
+
+test("coming back to the window does not undo what somebody has scrolled", () => {
+  const { bids, show } = following();
+  const leave = () => fireEvent.blur(bids);
+  const comeBack = () => fireEvent.focus(bids);
+  bids.scrollTop = 2000;
+  fireEvent.scroll(bids);
+  leave();
+  comeBack();
+  show(bidding(1010));
+  expect(bids.scrollTop).toBe(2000);
+  // Without that, the list still follows.
+  fireEvent.keyDown(bids, { key: "ArrowDown" });
+  expect([reached(bids), bids.scrollTop]).toEqual(["994", 320]);
+  leave();
+  show(bidding(1020));
+  comeBack();
+  show(bidding(1030));
+  expect([reached(bids), bids.scrollTop]).toEqual(["994", 640]);
+});
+
+test("the list keeps the focus of a shadow root while another window has it", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const container = host.attachShadow({ mode: "open" }).appendChild(document.createElement("div"));
+  const { bids, show } = following({ container });
+  expect(document.activeElement).toBe(host);
+  fireEvent.blur(bids);
+  show(bidding(1010));
+  expect(bids.scrollTop).toBe(220);
+  host.remove();
+});
+
+test("rows stay while Safari shows what is beyond the end of a list", () => {
+  const { list } = selecting(many, { height: 400, rowHeight: 20 });
+  const bids = list("Bids");
+  bids.scrollTop = -200;
+  fireEvent.scroll(bids);
+  expect(bids.querySelector('[data-price="1000"]')).not.toBeNull();
+});
+
+test("the keyboard scrolls freely once prices can no longer be selected", () => {
+  const { bids, rerender, getByRole } = following();
+  rerender(<OrderBookLadder view={many} height={100} rowHeight={20} />);
+  const table = getByRole("rowgroup", { name: "Bids" });
+  expect(table).toBe(bids);
+  fireEvent.keyDown(table, { key: "End" });
+  expect(table.scrollTop).toBe(3900);
+});
+
+test("the list stands still once prices can no longer be selected", () => {
+  const { bids, rerender, getByRole } = following();
+  rerender(<OrderBookLadder view={bidding(1010)} height={100} rowHeight={20} />);
+  expect(getByRole("rowgroup", { name: "Bids" })).toBe(bids);
+  expect(bids.scrollTop).toBe(20);
+  expect(bids.querySelector('[aria-rowindex="3"]')?.textContent).toStartWith("1009");
+});
+
 test("a page is at least one row", () => {
   const { list } = selecting(few, { height: 20, rowHeight: 28 });
   fireEvent.keyDown(list("Bids"), { key: "Home" });
@@ -375,6 +795,8 @@ test("without a listener it is a table that the keyboard scrolls", () => {
   expect(asks.scrollTop).toBe(-120);
   fireEvent.keyDown(asks, { key: "Home" });
   expect(asks.scrollTop).toBe(-3900);
+  fireEvent.scroll(asks);
+  expect(asks.querySelector('[data-price="1200"]')).not.toBeNull();
   fireEvent.keyDown(asks, { key: "Enter" });
   expect(asks.getAttribute("aria-activedescendant")).toBeNull();
 });
@@ -494,8 +916,20 @@ test("spread and total show their digits, but not those of floating point", () =
     expect(container.querySelector(".db-middle")!.textContent).toBe(`Spread ${spread}`);
     unmount();
   }
-  const { container } = render(<OrderBookLadder view={viewOf([1], [2], { 1: "0.0000001" })} />);
-  expect(container.querySelector("[data-price='1']")!.textContent).toBe("10.00000010.0000001");
+  const totals = [
+    ["0.0000001", "0.0000001"],
+    ["0.00000000000000000000025", "0.00000000000000000000025"],
+    ["1500000000000000000000", "1500000000000000000000"],
+  ] as const;
+  for (const [size, total] of totals) {
+    const view = viewOf([1], [2], { 1: size });
+    const { container, unmount } = render(<OrderBookLadder view={view} />);
+    expect(container.querySelector("[data-price='1']")!.textContent).toBe(`1${size}${total}`);
+    unmount();
+  }
+  const view = { ...viewOf([1], [2]), spread: -2.5e-7 };
+  const { container } = render(<OrderBookLadder view={view} layout="stacked" />);
+  expect(container.querySelector(".db-middle")!.textContent).toBe("Spread -0.00000025");
 });
 
 test("takes a class and styles, and keeps its height without prices", () => {
