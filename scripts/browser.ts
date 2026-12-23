@@ -540,6 +540,8 @@ async function checkRoom(browser: Browser) {
     }
     const short = lines.slice(0, 2 * widths.length);
     const axes = new Set(short.filter((_, index) => index % 2).map(({ shown }) => shown));
+    // In a wide font, not even one number fits into the narrowest chart.
+    axes.delete("");
     const expected = "0.00001030, 0.00001030 0.00001438, 0.00001030 0.00001234 0.00001438";
     check(
       [...axes].join(", ") === expected,
