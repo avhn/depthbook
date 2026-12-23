@@ -40,7 +40,9 @@
     "CHANGELOG.md",
     "llms.txt"
   ],
-  "bin": "./dist/cli.js",
+  "bin": {
+    "depthbook": "dist/cli.js"
+  },
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
