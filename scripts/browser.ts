@@ -52,6 +52,20 @@ try {
       }),
     );
     if (!aligned) throw new Error("Inconsistent display scales");
+    // A flex container shrinks its children to their content, here to the column titles.
+    const ladderWidth = await page
+      .locator(".db-ladder")
+      .first()
+      .evaluate((ladder) => {
+        const box = document.createElement("div");
+        box.style.cssText = "display: flex; width: 600px";
+        box.append(ladder.cloneNode(true));
+        document.body.append(box);
+        const { width } = box.firstElementChild!.getBoundingClientRect();
+        box.remove();
+        return width;
+      });
+    if (ladderWidth !== 600) throw new Error(`Ladder is ${ladderWidth} px wide in 600 px of flex`);
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 850 });
       await page.waitForFunction(

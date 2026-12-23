@@ -1,10 +1,11 @@
 .db-ladder {
+  box-sizing: border-box;
   display: grid;
+  width: 100%;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.5rem;
   font-variant-numeric: tabular-nums;
   font-size: var(--db-font-size, 0.875rem);
-  container-type: inline-size;
 }
 .db-side {
   min-width: 0;
@@ -20,7 +21,7 @@
 }
 .db-header {
   color: var(--db-muted, #536173);
-  font-size: 0.8rem;
+  font-size: 0.9em;
   padding-block: 0.65rem;
   border-block-end: 1px solid var(--db-line, #e2e8eb);
 }
