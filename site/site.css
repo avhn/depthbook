@@ -221,12 +221,29 @@ button:disabled {
   font-size: 13px;
   line-height: 20px;
 }
+.db-middle .quote {
+  position: static;
+  display: flex;
+  height: 20px;
+  font-family: system-ui, sans-serif;
+}
+.db-middle dd {
+  margin-right: 14px;
+  color: var(--ink);
+}
 .quote dt {
   color: var(--muted);
   text-align: right;
 }
 .quote dd {
   font-family: var(--mono);
+}
+.selected {
+  display: block;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 20px;
 }
 .empty {
   position: absolute;

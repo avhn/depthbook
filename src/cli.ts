@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { binance } from "./binance.js";
 import { bybit } from "./bybit.js";
 import { coinbase } from "./coinbase.js";
-import { createLadderFormat } from "./format.js";
+import { createLadderFormat, plain } from "./format.js";
 import {
   BookError,
   readOrderBook,
@@ -117,16 +117,14 @@ function draw(title: string, view: OrderBookReading): Line[] {
   );
   const line = (row: string[]) =>
     row.map((cell, column) => cell.padStart(widths[column]! + 2)).join("");
-  // As plain text, a small number would be 1e-7.
-  const plain = (value: number | null) =>
-    value?.toLocaleString("en", { maximumFractionDigits: 20, useGrouping: false }) ?? "none";
+  const show = (value: number | null) => (value === null ? "none" : plain(value));
   const time = new Date(view.ts).toISOString().replace("T", " ").slice(0, 19);
   return [
     [`${title}  ${time} UTC`],
     [""],
     [line(head), 2],
     ...asks.reverse().map((row): Line => [line(row), 31]),
-    [`  spread ${plain(view.spread)}, midpoint ${plain(view.mid)}`, 2],
+    [`  spread ${show(view.spread)}, midpoint ${show(view.mid)}`, 2],
     ...bids.map((row): Line => [line(row), 32]),
   ];
 }

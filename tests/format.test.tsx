@@ -119,6 +119,12 @@ test("zeros that an exchange appends to every number are left out", () => {
   expect(["97000.10000000", "97001"].map(format.formatPrice)).toEqual(["97000.10", "97001.00"]);
   expect(["20.00000000", 1.5].map(format.formatSize)).toEqual(["20.0", "1.5"]);
 });
+test("a spread keeps its decimals when the rows need none", () => {
+  const view = setup().book.getView();
+  const spread = "0.010";
+  expect(createLadderFormat(view).formatPrice(spread)).toBe("0.01");
+  expect(createLadderFormat(view, { price: 0 }).formatPrice(spread)).toBe("0");
+});
 test("explicit decimal rounding handles carry and exact large wire values", () => {
   const view = setup().book.getView();
   const fmt = createLadderFormat(view, { price: 2, size: 0 });

@@ -6,18 +6,18 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 
 ## Where things are
 
-| Path                                                        | Responsible for                                                                                                               |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `src/connection.ts`, `src/time.ts`                          | Connections, timers, retries, events, second connections, new snapshots                                                       |
-| `src/read.ts`, `src/cli.ts`                                 | Reading once or in a loop, and the command line                                                                               |
-| `src/book.ts`                                               | Sorted levels, grouping, views                                                                                                |
-| `src/types.ts`                                              | Public types and `BookError`                                                                                                  |
-| `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts` | One exchange each, and the checks they share                                                                                  |
-| `src/react.tsx`, `src/format.ts`, `src/assets/styles.css`   | Hooks, components, display text, optional styles                                                                              |
-| `src/testing.ts`                                            | Simulated market and replay                                                                                                   |
-| `docs/api.md`                                               | Generated. Edit the doc comments in `src`, or the introduction and CSS variables in `scripts/api.ts`, then run `bun run docs` |
-| `docs/recipes.md`                                           | Copies of checked files in `examples/recipes` and `tests`                                                                     |
-| `site/`                                                     | The demo on GitHub Pages                                                                                                      |
+| Path                                                                        | Responsible for                                                                                                               |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `src/connection.ts`, `src/time.ts`                                          | Connections, timers, retries, events, second connections, new snapshots                                                       |
+| `src/read.ts`, `src/cli.ts`                                                 | Reading once or in a loop, and the command line                                                                               |
+| `src/book.ts`                                                               | Sorted levels, grouping, views                                                                                                |
+| `src/types.ts`                                                              | Public types and `BookError`                                                                                                  |
+| `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts`                 | One exchange each, and the checks they share                                                                                  |
+| `src/react.tsx`, `src/ladder.tsx`, `src/format.ts`, `src/assets/styles.css` | Hooks, chart and badge, the ladder, display text, optional styles                                                             |
+| `src/testing.ts`                                                            | Simulated market and replay                                                                                                   |
+| `docs/api.md`                                                               | Generated. Edit the doc comments in `src`, or the introduction and CSS variables in `scripts/api.ts`, then run `bun run docs` |
+| `docs/recipes.md`                                                           | Copies of checked files in `examples/recipes` and `tests`                                                                     |
+| `site/`                                                                     | The demo on GitHub Pages                                                                                                      |
 
 [Architecture](docs/architecture.md) explains the design and the rules of each exchange.
 

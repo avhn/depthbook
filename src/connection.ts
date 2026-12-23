@@ -725,7 +725,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
       }
     }
 
-    function createBook({ depth = adapter.feedDepth, snapshot, surplus }: Feed) {
+    function createBook({ depth, snapshot, surplus }: Feed) {
       return new Book(depthLimit, depth, snapshot?.limit, surplus === "gap");
     }
 
@@ -738,8 +738,7 @@ export function createOrderBook<S extends string, O extends object = Record<stri
     function openSocket() {
       const feed = adapter.connect(symbol, adapterOptions);
       // Zero would empty the book, or replace its connection without end.
-      const depth = feed.depth ?? adapter.feedDepth;
-      for (const value of [depth, feed.snapshot?.limit, feed.lifetimeMs]) {
+      for (const value of [feed.depth, feed.snapshot?.limit, feed.lifetimeMs]) {
         if (value === undefined || (Number.isInteger(value) && value > 0)) continue;
         throw new BookError("rejected", "depth, limit and lifetimeMs must be positive integers");
       }

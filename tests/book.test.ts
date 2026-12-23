@@ -1,7 +1,6 @@
 import { test, expect } from "bun:test";
 import { Book } from "../src/book.js";
-import type { Level } from "depthbook";
-import { adapter, frame, setup } from "./helper.js";
+import { frame, setup } from "./helper.js";
 
 test("orders both sides, replaces quantities, removes zero and promotes reserved depth", () => {
   const { book, start, send } = setup({ depthLimit: 2 });
@@ -155,19 +154,6 @@ test("rejects unsafe decimal collisions, malformed sizes and invalid projections
     error: { code: "invalid" },
   });
   expect(book.getView().bids).toEqual([]);
-});
-
-test("an adapter can still name its depth in the old place", () => {
-  for (const [depth, levels] of [
-    [undefined, 2],
-    [1, 1],
-  ] as const) {
-    const old = { ...adapter, feedDepth: 2, connect: () => ({ ...adapter.connect("X"), depth }) };
-    const { book, start, send } = setup({ adapter: old });
-    start();
-    send(frame(1, { bids: ["9", "8", "7"].map((price): Level => [price, "1"]) }));
-    expect(book.getView().bids).toHaveLength(levels);
-  }
 });
 
 test("the finer of the two best prices decides about the digits of spread and midpoint", () => {

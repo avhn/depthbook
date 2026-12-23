@@ -205,6 +205,47 @@ export function Health({ book }: { book: OrderBook }) {
 
 React can skip a state that ends right away. To log every interruption, use `book.on("error", listener)`.
 
+## Select a price
+
+Selecting a row in the ladder fills in the price in this form. The ladder is a component of its own, because it can render with every display frame and the form does not have to.
+
+[examples/recipes/alert.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/alert.tsx)
+
+```tsx
+import { useState } from "react";
+import type { OrderBook } from "depthbook";
+import { OrderBookLadder, useOrderBook } from "depthbook/react";
+
+/** A form for a price alert. Selecting a row in the ladder fills in its price. */
+export function AlertForm({ book, onSave }: { book: OrderBook; onSave: (price: string) => void }) {
+  const [price, setPrice] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave(price);
+      }}
+    >
+      <label>
+        Tell me when the price reaches
+        <input value={price} onChange={(event) => setPrice(event.target.value)} required />
+      </label>
+      <button>Save</button>
+      <Prices book={book} onSelect={setPrice} />
+    </form>
+  );
+}
+
+function Prices({ book, onSelect }: { book: OrderBook; onSelect: (price: string) => void }) {
+  const view = useOrderBook(book, { levels: 50 });
+  return (
+    <OrderBookLadder view={view} layout="stacked" onSelectLevel={({ price }) => onSelect(price)} />
+  );
+}
+```
+
+`side` says where the level was found: an `ask` is a price at which somebody sells. With `grouping`, the price is the edge of its group, so a bid is rounded down and an ask up.
+
 ## Render only when one value changes
 
 This component groups prices in steps of 0.05 and shows the size of the best bid. It does not render while other prices move.

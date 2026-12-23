@@ -131,7 +131,7 @@ function placesOf(text: string) {
 }
 
 // The decimals that count. Binance writes 2.5 as 2.50000000.
-function usedPlacesOf(text: string) {
+export function usedPlacesOf(text: string) {
   let end = text.length;
   while (text.charCodeAt(end - 1) === 48) end--;
   return Math.max(0, placesOf(text) - text.length + end);

@@ -1,12 +1,10 @@
 "use client";
 import {
-  memo,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -17,13 +15,23 @@ import {
   type OrderBook,
   type OrderBookOptions,
   type OrderBookView,
-  type PriceLevel,
   type SyncStatus,
   type Transport,
   type ViewOptions,
 } from "./index.js";
+import { hasEqualValues, isEqual } from "./equal.js";
 import type { LadderFormat } from "./format.js";
+import { getRowProps, rows, type LadderRow, type RowProps } from "./ladder.js";
 export { createLadderFormat, type LadderFormat, type LadderDecimals } from "./format.js";
+export {
+  OrderBookLadder,
+  type LadderLabels,
+  type LadderLevel,
+  type LadderProps,
+  type LadderRow,
+  type BookStyle,
+  type RowProps,
+} from "./ladder.js";
 
 /** What the hooks accept: options, or a book.
  *
@@ -43,26 +51,6 @@ export type BookInput<S extends string = string, O extends object = object> =
  * const bestBid: BookSelector<string | undefined> = (view) => view.bids[0]?.price;
  */
 export type BookSelector<T> = (view: OrderBookView, snapshot: BookSnapshot) => T;
-
-function hasEqualValues(previous: object, next: object, compare: typeof Object.is = Object.is) {
-  return Reflect.ownKeys({ ...previous, ...next }).every((key) =>
-    compare(Reflect.get(previous, key), Reflect.get(next, key)),
-  );
-}
-
-// Lists and plain objects count by their values, everything else by its identity.
-function isEqual(previous: unknown, next: unknown): boolean {
-  if (Object.is(previous, next)) return true;
-  if (!(previous instanceof Object && next instanceof Object)) return false;
-  const kind: unknown = Object.getPrototypeOf(previous);
-  return (
-    (kind === Object.prototype || kind === Array.prototype) &&
-    kind === Object.getPrototypeOf(next) &&
-    // To an adapter, undefined can be something else than nothing.
-    Reflect.ownKeys(previous).length === Reflect.ownKeys(next).length &&
-    hasEqualValues(previous, next, isEqual)
-  );
-}
 
 // Options written inline are new objects in every render. Only different values make another
 // connection, and functions of the transport never do.
@@ -237,36 +225,6 @@ export function useOrderBook<S extends string, O extends object, T>(
   return useSyncExternalStore(book.subscribe, read, readOnServer);
 }
 
-/** One row of a ladder, ready to show.
- * @example
- * const bar = <span style={{ width: `${100 * row.fraction}%` }} />;
- */
-export interface LadderRow extends PriceLevel {
-  /** Side of the book. */
-  readonly side: "bid" | "ask";
-  /** React key. It belongs to the price, not to the position in the list. */
-  readonly key: string;
-  /** `total` as a share of `maxTotal`, from 0 to 1: the length of a depth bar. */
-  readonly fraction: number;
-  /** Price after `formatPrice`. */
-  readonly displayPrice: string;
-  /** Size after `formatSize`. */
-  readonly displaySize: string;
-  /** Total after `formatSize`, or rounded to 8 significant digits without it. */
-  readonly displayTotal: string;
-}
-/** Attributes for the element of a row. React wants the key separately.
- * @example
- * const element = <div key={row.key} {...getRowProps(row)} />;
- */
-export interface RowProps {
-  /** Table semantics. Give the parent the role `rowgroup` or `table`. */
-  readonly role: "row";
-  /** Side of the row, for styles. */
-  readonly "data-side": LadderRow["side"];
-  /** Raw price, for event handlers and tests. */
-  readonly "data-price": string;
-}
 /** What `useOrderBookLadder` returns. It stays the same object until the book or a formatter
  * changes.
  * @example
@@ -283,28 +241,6 @@ export interface LadderModel {
   readonly view: OrderBookView;
 }
 
-function getRowProps(row: LadderRow): RowProps {
-  return { role: "row", "data-side": row.side, "data-price": row.price };
-}
-
-function rows(
-  view: OrderBookView,
-  side: LadderRow["side"],
-  formatPrice: LadderFormat["formatPrice"],
-  formatSize: LadderFormat["formatSize"],
-): LadderRow[] {
-  const levels = side === "bid" ? view.bids : view.asks;
-  return levels.map((row) => ({
-    ...row,
-    side,
-    key: `${side}:${row.price}`,
-    fraction: view.maxTotal ? row.total / view.maxTotal : 0,
-    displayPrice: formatPrice?.(row.price) ?? row.price,
-    displaySize: formatSize?.(row.size) ?? row.size,
-    displayTotal: formatSize?.(row.total) ?? String(Number(row.total.toPrecision(8))),
-  }));
-}
-
 /** Rows for a ladder with your own markup. It needs no DOM, so it works in React Native too.
  * @example
  * const { bids, getRowProps } = useOrderBookLadder(book, { grouping: "0.5" });
@@ -319,172 +255,15 @@ export function useOrderBookLadder<S extends string, O extends object>(
   { formatPrice, formatSize, ...options }: ViewOptions & LadderFormat = {},
 ): LadderModel {
   const view = useOrderBook(input, options);
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const format = { formatPrice, formatSize };
+    return {
       view,
-      bids: rows(view, "bid", formatPrice, formatSize),
-      asks: rows(view, "ask", formatPrice, formatSize),
+      bids: rows(view, "bid", format),
+      asks: rows(view, "ask", format),
       getRowProps,
-    }),
-    [view, formatPrice, formatSize],
-  );
-}
-
-/** Props of `OrderBookLadder`.
- * @example
- * const props: LadderProps = { view, height: 320, rowHeight: 28 };
- */
-export interface LadderProps extends LadderFormat {
-  /** What to show, from `useOrderBook` or `getView`. */
-  readonly view: OrderBookView;
-  /** Height of the rows of one side in CSS pixels, 320 by default. */
-  readonly height?: number | undefined;
-  /** Height of one row in CSS pixels, 28 by default. */
-  readonly rowHeight?: number | undefined;
-}
-
-const Row = memo(
-  function Row({ row, index, height }: { row: LadderRow; index: number; height: number }) {
-    const ref = useRef<HTMLDivElement>(null);
-    const previousSize = useRef(row.size);
-    useEffect(() => {
-      const element = ref.current;
-      // Only the size cell remounts. Restart its CSS animation without forcing layout.
-      if (previousSize.current !== row.size && element) element.classList.add("db-changed");
-      previousSize.current = row.size;
-    }, [row.size]);
-    return (
-      <div
-        ref={ref}
-        {...getRowProps(row)}
-        aria-rowindex={index + 2}
-        className="db-row"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3,minmax(0,1fr))",
-          position: "absolute",
-          top: index * height,
-          width: "100%",
-          height,
-        }}
-      >
-        <span
-          aria-hidden="true"
-          className="db-bar"
-          style={{ position: "absolute", insetBlock: 0, right: 0, width: `${100 * row.fraction}%` }}
-        />
-        <span role="cell" title={row.price}>
-          {row.displayPrice}
-        </span>
-        <span key={row.size} role="cell" title={row.size}>
-          {row.displaySize}
-        </span>
-        <span role="cell" title={String(row.total)}>
-          {row.displayTotal}
-        </span>
-      </div>
-    );
-  },
-  // The React key already identifies the side and raw price.
-  (previous, next) =>
-    previous.index === next.index &&
-    previous.height === next.height &&
-    previous.row.size === next.row.size &&
-    previous.row.total === next.row.total &&
-    previous.row.displayPrice === next.row.displayPrice &&
-    previous.row.displaySize === next.row.displaySize &&
-    previous.row.displayTotal === next.row.displayTotal &&
-    previous.row.fraction === next.row.fraction,
-);
-
-function Table({
-  items,
-  height,
-  rowHeight,
-  label,
-}: {
-  items: readonly LadderRow[];
-  height: number;
-  rowHeight: number;
-  label: string;
-}) {
-  const [scrollTop, setScrollTop] = useState(0);
-  const maxScroll = Math.max(0, items.length * rowHeight - height);
-  const firstVisible = Math.floor(Math.min(scrollTop, maxScroll) / rowHeight);
-  const overscan = 3;
-  const start = Math.max(0, firstVisible - overscan);
-  // Overscan on both sides, plus one row for a viewport that starts partway through a row.
-  const end = start + Math.ceil(height / rowHeight) + (2 * overscan + 1);
-
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    const node = event.currentTarget;
-    const positions: Record<string, number> = {
-      Home: 0,
-      End: maxScroll,
-      ArrowDown: node.scrollTop + rowHeight,
-      ArrowUp: node.scrollTop - rowHeight,
-      PageDown: node.scrollTop + height,
-      PageUp: node.scrollTop - height,
     };
-    const next = positions[event.key];
-    if (typeof next === "number") {
-      event.preventDefault();
-      node.scrollTop = Math.max(0, Math.min(next, maxScroll));
-      setScrollTop(node.scrollTop);
-    }
-  }
-
-  return (
-    <div role="table" aria-label={label} aria-rowcount={items.length + 1} className="db-side">
-      <div
-        role="row"
-        aria-rowindex={1}
-        className="db-header"
-        style={{ display: "grid", gridTemplateColumns: "repeat(3,minmax(0,1fr))" }}
-      >
-        <span role="columnheader">{label}</span>
-        <span role="columnheader">Size</span>
-        <span role="columnheader">Total</span>
-      </div>
-      <div
-        role="rowgroup"
-        tabIndex={0}
-        aria-label={`${label} levels`}
-        onKeyDown={navigate}
-        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-        style={{ height, overflow: "auto" }}
-      >
-        <div role="presentation" style={{ position: "relative", height: items.length * rowHeight }}>
-          {items.slice(start, end).map((row, offset) => (
-            <Row key={row.key} row={row} height={rowHeight} index={start + offset} />
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Bids and asks as two tables that scroll on their own. Only the visible rows are mounted. Tab
- * reaches a side, and the arrow keys, Page Up, Page Down, Home and End scroll it.
- * @example
- * return <OrderBookLadder view={view} height={240} />;
- */
-export function OrderBookLadder({
-  view,
-  height = 320,
-  rowHeight = 28,
-  formatPrice,
-  formatSize,
-}: LadderProps): ReactElement {
-  if (!(rowHeight > 0 && height > 0)) throw new RangeError("Expected positive row dimensions");
-  const bids = rows(view, "bid", formatPrice, formatSize);
-  const asks = rows(view, "ask", formatPrice, formatSize);
-  return (
-    <div className="db-ladder">
-      <Table label="Bids" items={bids} height={height} rowHeight={rowHeight} />
-      <Table label="Asks" items={asks} height={height} rowHeight={rowHeight} />
-    </div>
-  );
+  }, [view, formatPrice, formatSize]);
 }
 
 /** Props of `DepthChart`.

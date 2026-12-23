@@ -9,6 +9,8 @@ import type {
 import {
   createLadderFormat,
   DepthChart,
+  type LadderLevel,
+  type LadderProps,
   OrderBookLadder,
   SyncStatusBadge,
   useOrderBook,
@@ -26,6 +28,8 @@ export function Demo() {
   const [source, setSource] = useState<Source>();
   const [symbol, setSymbol] = useState("");
   const [grouping, setGrouping] = useState<string>();
+  const [isStacked, setIsStacked] = useState(false);
+  const [selected, setSelected] = useState<LadderLevel>();
   const market: OrderBookOptions = source ? { adapter: source.adapter, symbol } : feed.options;
   const book = useOrderBookConnection(market);
 
@@ -45,15 +49,18 @@ export function Demo() {
   function choose(name: string) {
     const next = sources.find(({ adapter }) => adapter.name === name);
     setSource(next);
-    setSymbol(next?.symbols[0] ?? "");
+    changeSymbol(next?.symbols[0] ?? "");
+  }
+
+  function changeSymbol(next: string) {
+    setSymbol(next);
     setGrouping(undefined);
+    setSelected(undefined);
   }
 
   function chooseSymbol(input: HTMLInputElement) {
     input.value = input.value.trim().toUpperCase() || symbol;
-    if (input.value === symbol) return;
-    setSymbol(input.value);
-    setGrouping(undefined);
+    if (input.value !== symbol) changeSymbol(input.value);
   }
 
   function drop() {
@@ -103,14 +110,41 @@ export function Demo() {
               onChange={setGrouping}
             />
           </label>
+          <label>
+            Layout
+            <select
+              value={isStacked ? "Stacked" : "Columns"}
+              onChange={(event) => setIsStacked(event.target.value === "Stacked")}
+            >
+              <option>Columns</option>
+              <option>Stacked</option>
+            </select>
+          </label>
           <button type="button" onClick={drop} disabled={name === "Bybit"}>
             Drop an update
           </button>
         </form>
         <Status book={book} verdict={source?.verdict ?? noneMissing} />
-        <Depth book={book} grouping={grouping} />
+        <Depth
+          key={`${name} ${symbol}`}
+          book={book}
+          grouping={grouping}
+          isStacked={isStacked}
+          onSelectLevel={setSelected}
+        />
+        <output className="selected">
+          {selected
+            ? `Selected: ${selected.side} at ${selected.price}, size ${selected.size}.`
+            : "Press a price to select it."}
+        </output>
       </section>
-      <Code exchange={name} symbol={symbol} grouping={grouping} />
+      <Code
+        exchange={name}
+        symbol={symbol}
+        grouping={grouping}
+        isStacked={isStacked}
+        isSelecting={selected !== undefined}
+      />
     </div>
   );
 }
@@ -260,10 +294,14 @@ function Updates({ book, since = 0 }: { book: OrderBook; since: number | undefin
 export function Depth({
   book,
   grouping,
+  isStacked = false,
+  onSelectLevel,
   onRender,
 }: {
   book: OrderBook;
   grouping?: string | undefined;
+  isStacked?: boolean;
+  onSelectLevel?: LadderProps["onSelectLevel"];
   onRender?: () => void;
 }) {
   const view = useOrderBook(book, { levels: 50, grouping });
@@ -273,8 +311,17 @@ export function Depth({
   return (
     <div className="depth">
       <DepthChart view={market} height={140} />
-      <OrderBookLadder view={view} height={240} rowHeight={24} {...createLadderFormat(view)} />
-      {view.mid === null ? <Empty book={book} /> : <Quote view={view} />}
+      <OrderBookLadder
+        view={view}
+        layout={isStacked ? "stacked" : "columns"}
+        height={isStacked ? 168 : 240}
+        rowHeight={24}
+        onSelectLevel={onSelectLevel}
+        {...createLadderFormat(view)}
+      >
+        <Quote view={view} />
+      </OrderBookLadder>
+      {view.mid === null ? <Empty book={book} /> : !isStacked && <Quote view={view} />}
     </div>
   );
 }

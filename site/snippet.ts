@@ -4,15 +4,26 @@ export interface Choice {
   readonly exchange?: string | undefined;
   readonly symbol: string;
   readonly grouping?: string | undefined;
+  readonly isStacked?: boolean;
+  /** Whether a price has been selected, which takes one more line. */
+  readonly isSelecting?: boolean;
 }
 
 /** The smallest file that shows the book on the page. A test compiles it for every exchange. */
-export function snippet({ exchange, symbol, grouping }: Choice) {
+export function snippet({ exchange, symbol, grouping, isStacked, isSelecting }: Choice) {
   const name = exchange?.toLowerCase();
   const source = name
     ? `import { ${name} } from "depthbook/${name}";`
     : `import { createMockFeed } from "depthbook/testing";`;
   const market = name ? `{ adapter: ${name}, symbol: ${JSON.stringify(symbol)} }` : "feed.options";
+  const props = ["view={view}"];
+  if (isStacked) props.push('layout="stacked"');
+  if (isSelecting) props.push("onSelectLevel={console.log}");
+  props.push("{...format}");
+  const ladder =
+    props.length === 2
+      ? `<OrderBookLadder ${props.join(" ")} />`
+      : `(\n    <OrderBookLadder\n      ${props.join("\n      ")}\n    />\n  )`;
   return `${source}
 import {
   createLadderFormat,
@@ -27,7 +38,7 @@ export function Market() {
     { levels: 50${grouping ? `, grouping: "${grouping}"` : ""} },
   );
   const format = createLadderFormat(view);
-  return <OrderBookLadder view={view} {...format} />;
+  return ${ladder};
 }
 `;
 }

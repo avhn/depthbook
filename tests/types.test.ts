@@ -38,6 +38,8 @@ test("adapter controls symbol and options inference and events narrow", () => {
   });
   expectTypeOf(custom).toEqualTypeOf<Adapter<"ONE" | "TWO", { flag: boolean }>>();
   createOrderBook({ adapter: custom, symbol: "ONE", adapterOptions: { flag: true } });
+  // @ts-expect-error the depth has moved into what connect returns
+  defineAdapter({ ...custom, feedDepth: 100 });
   // @ts-expect-error symbol must come from connect, not from this string
   createOrderBook({ adapter: custom, symbol: "THREE" });
   // @ts-expect-error invalid adapter option
@@ -94,15 +96,15 @@ test("markets of different exchanges fit in one list or prop", () => {
   });
   expect(book.getView({ levels: undefined, grouping }).bids).toEqual([]);
   // So can somebody who describes a feed.
-  const described: { ping?: string; feedDepth?: number; prevSeq?: number } = {};
-  const { ping, feedDepth, prevSeq } = described;
+  const described: { ping?: string; depth?: number; prevSeq?: number } = {};
+  const { ping, depth, prevSeq } = described;
   const own = defineAdapter({
     name: "Own",
     sequence: () => "apply",
     connect: () => ({
       url: "wss://feed.example.com",
       ping,
-      depth: feedDepth,
+      depth,
       parse: () => [{ kind: "snapshot", seq: 1, prevSeq, ts: 1, bids: [], asks: [] }],
     }),
   });

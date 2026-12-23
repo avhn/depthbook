@@ -97,7 +97,7 @@ test("virtualized tables expose full row counts, keyboard navigation and change 
   const table = root.getByRole("table", { name: "Bids" });
   expect(table.getAttribute("aria-rowcount")).toBe("201");
   expect(table.querySelectorAll("[role=row]").length).toBeLessThan(16);
-  const group = root.getByRole("rowgroup", { name: "Bids levels" });
+  const group = root.getByRole("rowgroup", { name: "Bids" });
   group.focus();
   expect(document.activeElement).toBe(group);
   fireEvent.keyDown(group, { key: "End" });

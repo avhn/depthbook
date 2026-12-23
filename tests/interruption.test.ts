@@ -246,10 +246,10 @@ test("a second connection never takes prices back, not even after another one", 
 test("an adapter with an impossible number is refused", async () => {
   const snapshot = { url: "", limit: 0, parse: () => frame(1) };
   const feeds = [{ depth: -1 }, { depth: 0 }, { depth: 1.5 }, { lifetimeMs: 0 }, { snapshot }];
-  for (const [feed, feedDepth] of [...feeds.map((feed) => [feed] as const), [{}, 0] as const]) {
+  for (const feed of feeds) {
     const { sockets, transport } = network();
     const book = createOrderBook({
-      adapter: { ...adapter, feedDepth, connect: () => ({ ...adapter.connect("X"), ...feed }) },
+      adapter: { ...adapter, connect: () => ({ ...adapter.connect("X"), ...feed }) },
       symbol: "X",
       scheduler: clock().scheduler,
       transport,

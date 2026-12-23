@@ -1,17 +1,34 @@
+/* CanvasText is black or white, whatever the color-scheme of the page asks for. */
 .db-ladder {
+  --db-bid-color: var(--db-bid, color-mix(in srgb, #00a77a 70%, CanvasText));
+  --db-ask-color: var(--db-ask, color-mix(in srgb, #ff4a65 70%, CanvasText));
+  --db-focus-color: var(--db-focus, color-mix(in srgb, #5188ff 64%, CanvasText));
   box-sizing: border-box;
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.5rem;
+  /* Side by side where both fit, below each other where they do not. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.75rem 1.5rem;
   font-variant-numeric: tabular-nums;
   font-size: var(--db-font-size, 0.875rem);
+}
+.db-ladder[data-layout="stacked"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+/* One heading is enough to see. Screen readers find it above the bids too. */
+.db-ladder[data-layout="stacked"] [data-side="bid"] .db-header {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
 }
 .db-side {
   min-width: 0;
 }
-.db-side [role="rowgroup"]:focus-visible {
-  outline: 2px solid var(--db-focus, #3457b0);
+.db-levels:focus-visible {
+  outline: 2px solid var(--db-focus-color);
   outline-offset: 2px;
 }
 .db-header,
@@ -20,17 +37,12 @@
   text-align: right;
 }
 .db-header {
-  color: var(--db-muted, #536173);
-  font-size: 0.9em;
+  color: var(--db-muted, color-mix(in srgb, #72859e 73%, CanvasText));
   padding-block: 0.65rem;
-  border-block-end: 1px solid var(--db-line, #e2e8eb);
+  border-block-end: 1px solid var(--db-line, color-mix(in srgb, CanvasText 12%, transparent));
 }
-.db-header span:first-child,
-.db-row span[role="cell"]:first-of-type {
-  text-align: left;
-}
-.db-header span,
-.db-row [role="cell"] {
+.db-header > span,
+.db-row > span:not(.db-bar) {
   padding-inline: 0.25rem;
   overflow: hidden;
   white-space: nowrap;
@@ -38,19 +50,40 @@
   position: relative;
 }
 .db-row[data-side="bid"] {
-  --db-color: var(--db-bid,#007858);
+  --db-color: var(--db-bid-color);
 }
 .db-row[data-side="ask"] {
-  --db-color: var(--db-ask,#bd3549);
+  --db-color: var(--db-ask-color);
 }
-.db-row [role="cell"]:nth-child(2) {
+.db-header > span {
+  font-size: 0.9em;
+}
+.db-header > :first-child {
+  text-align: left;
+}
+.db-row > :nth-child(2) {
   color: var(--db-color);
   text-align: left;
 }
 .db-bar {
   background: var(--db-color);
   opacity: var(--db-bar-opacity, 0.09);
-  pointer-events: none;
+}
+.db-middle {
+  padding: 0.5rem 0.25rem;
+  color: var(--db-muted, color-mix(in srgb, #72859e 73%, CanvasText));
+}
+.db-row[role="option"] {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .db-row[role="option"]:hover {
+    background: color-mix(in srgb, var(--db-color) 8%, transparent);
+  }
+}
+.db-levels:focus-visible .db-row[aria-selected="true"] {
+  outline: 2px solid var(--db-focus-color);
+  outline-offset: -2px;
 }
 .db-status {
   font-size: 0.82rem;
@@ -60,7 +93,7 @@
   text-transform: capitalize;
 }
 .db-status[data-state="live"] {
-  color: var(--db-bid, #007858);
+  color: var(--db-bid, color-mix(in srgb, #00a77a 70%, CanvasText));
 }
 .db-status::before {
   content: "";
@@ -73,18 +106,12 @@
   vertical-align: middle;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .db-changed [role="cell"]:nth-child(3) {
+  .db-changed > :nth-child(3) {
     animation: db-flash 0.35s ease-out;
   }
   @keyframes db-flash {
     from {
       background: color-mix(in srgb, var(--db-color) 22%, transparent);
     }
-  }
-}
-@media (max-width: 720px) {
-  .db-ladder {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
   }
 }

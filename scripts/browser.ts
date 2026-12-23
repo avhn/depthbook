@@ -1,6 +1,6 @@
 // Open the built demo page in Chrome: `bun run site:test`. With --live it uses the real exchanges
 // instead of a network that is cut off.
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 import { serveSite } from "./serve.js";
 import { rendersMatch, type StressSample } from "./stress.js";
 
@@ -36,7 +36,7 @@ function cells(page: Page) {
     .locator(".db-row")
     .evaluateAll((rows) =>
       rows.map((row) =>
-        Array.from(row.querySelectorAll("[role=cell]"), (cell) => cell.textContent ?? ""),
+        Array.from(row.querySelectorAll("span:not(.db-bar)"), (cell) => cell.textContent ?? ""),
       ),
     );
 }
@@ -98,6 +98,160 @@ async function checkLayout(page: Page) {
     return width;
   });
   check(ladderWidth === 600, `The ladder is ${ladderWidth} px wide in 600 px of flex`);
+}
+
+/** The prices that somebody sees in a list, from its top to its bottom. */
+function visiblePrices(list: Locator) {
+  return list.evaluate((element) => {
+    const { left, top, height } = element.getBoundingClientRect();
+    return Array.from({ length: Math.floor(height / 24) }, (_, index) => {
+      const row = document.elementFromPoint(left + 40, top + 24 * index + 12);
+      return Number(row?.closest<HTMLElement>("[data-price]")?.dataset.price);
+    });
+  });
+}
+
+/** Press prices while the market moves, and scroll. Time stands still unless a check needs it. */
+async function checkLadder(browser: Browser) {
+  const viewport = { width: 390, height: 1100 };
+  const page = await openPage(browser, { viewport, hasTouch: true, reducedMotion: "reduce" });
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.goto(site.url);
+  // The clock runs until it is told to stop, at a time that has to lie ahead.
+  await page.clock.pauseAt(start + 10_000);
+  await page.clock.runFor(100);
+  await page.evaluate(() => {
+    document.addEventListener(
+      "pointerdown",
+      ({ target }) => {
+        const row = (target as Element).closest<HTMLElement>("[data-price]");
+        document.body.dataset.pressed = row?.dataset.price ?? "nothing";
+      },
+      true,
+    );
+  });
+  const devtools = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) =>
+    devtools.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+    });
+  const selected = page.locator("output");
+
+  for (const layout of ["Columns", "Stacked"]) {
+    await page.getByLabel("Layout").selectOption(layout);
+    for (const side of ["Bids", "Asks"]) {
+      const where = `${side} in ${layout}`;
+      const list = page.getByRole("listbox", { name: side });
+      await list.scrollIntoViewIfNeeded();
+      // In the second layout, the list was scrolled when it moved to its new place.
+      const atFirst = await visiblePrices(list);
+      check(!atFirst.some(Number.isNaN), `${where}: some rows are missing at first`);
+      const box = (await list.boundingBox())!;
+      const [x, y] = [box.x + 40, box.y + box.height / 2];
+      const pressed = () => page.evaluate(() => document.body.dataset.pressed);
+      const under = async () => {
+        const prices = await visiblePrices(list);
+        return prices[Math.floor(prices.length / 2)];
+      };
+      const moveMarket = async () => {
+        const price = Number(await pressed());
+        while ((await under()) === price) await page.clock.runFor(100);
+      };
+      const expectSelected = async (how: string) => {
+        const text = await selected.innerText();
+        const start = `Selected: ${side === "Bids" ? "bid" : "ask"} at ${await pressed()}, size `;
+        check(text.startsWith(start), `${where}, ${how}: "${text}" instead of "${start}"`);
+      };
+
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await moveMarket();
+      await page.mouse.up();
+      await expectSelected("mouse");
+
+      await touch("touchStart", x, y);
+      await moveMarket();
+      await touch("touchEnd");
+      await page.waitForFunction(
+        () =>
+          document.querySelector("output")!.textContent.includes(document.body.dataset.pressed!),
+        null,
+        { polling: 20 },
+      );
+      await expectSelected("finger");
+
+      // A finger that scrolls selects nothing, and rows fill the list wherever it stops.
+      const before = await selected.innerText();
+      const isUpward = layout === "Stacked" && side === "Asks";
+      const direction = isUpward ? 1 : -1;
+      await touch("touchStart", x, y);
+      for (const step of [20, 40, 60, 80]) await touch("touchMove", x, y + step * direction);
+      await touch("touchEnd");
+      const distance = () => list.evaluate(({ scrollTop }) => Math.abs(scrollTop));
+      const rest = async () => {
+        for (let last = -1; last !== (last = await distance());) await page.waitForTimeout(100);
+      };
+      await rest();
+      check((await distance()) > 40, `${where}: a finger scrolled only ${await distance()} px`);
+      check((await selected.innerText()) === before, `${where}: scrolling has selected a price`);
+
+      await page.mouse.move(x, y);
+      await page.mouse.wheel(0, 300 * -direction);
+      await rest();
+      check((await distance()) >= 300, `${where}: the wheel scrolled only ${await distance()} px`);
+      const prices = await visiblePrices(list);
+      const step = layout === "Columns" && side === "Asks" ? 1 : -1;
+      const isWhole = prices.every((price, index) => price === prices[0]! + step * index);
+      check(isWhole, `${where}: after scrolling the rows are ${prices.join(" ")}`);
+
+      // The keyboard moves the way it looks, and the list follows.
+      await list.focus();
+      await page.keyboard.press(isUpward ? "End" : "Home");
+      check((await distance()) === 0, `${where}: the best price is not in view`);
+      await page.keyboard.press(isUpward ? "ArrowUp" : "ArrowDown");
+      const best = await visiblePrices(list);
+      const second = isUpward ? best.at(-2) : best[1];
+      await page.keyboard.press("Enter");
+      const text = await selected.innerText();
+      check(text.includes(` at ${second!.toFixed(2)},`), `${where}: Enter gave "${text}"`);
+      await page.keyboard.press("PageDown");
+      await page.keyboard.press("PageDown");
+      const active = list.locator("[aria-selected=true]");
+      const row = await active.boundingBox();
+      const isInside = row && row.y >= box.y - 1 && row.y + row.height <= box.y + box.height + 1;
+      check(isInside, `${where}: the active row is not in view`);
+      check(
+        (await list.getAttribute("aria-activedescendant")) === (await active.getAttribute("id")),
+        `${where}: screen readers hear of another row`,
+      );
+    }
+  }
+  const code = await page.locator("pre").last().innerText();
+  check(code.includes('layout="stacked"'), "The code ignores the layout");
+  check(code.includes("onSelectLevel={console.log}"), "The code ignores the selection");
+
+  // The first digits are the same in every row, so prices that are cut off all look the same.
+  const isCutOff = await page.locator(".db-ladder").evaluate((ladder: HTMLElement) => {
+    ladder.style.setProperty("--db-font-size", "50px");
+    const prices = [...ladder.querySelectorAll("[data-price] > :nth-child(2)")];
+    return prices.some((price) => price.scrollWidth > price.clientWidth);
+  });
+  check(!isCutOff, "A narrow ladder cuts off its prices");
+
+  // On Windows, a scrollbar takes its width from the rows.
+  await page.addStyleTag({ content: "::-webkit-scrollbar { width: 16px }" });
+  const [heading, cell] = await page
+    .locator(".db-side")
+    .first()
+    .evaluate((side) =>
+      [".db-header", ".db-row"].map(
+        (row) => side.querySelector(row)!.lastElementChild!.getBoundingClientRect().right,
+      ),
+    );
+  check(heading === cell, `A heading ends at ${heading} px and its column at ${cell} px`);
+  await page.close();
 }
 
 async function checkRefusal(page: Page) {
@@ -162,7 +316,11 @@ async function checkExchanges(page: Page) {
 }
 
 try {
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const browser = await chromium.launch({
+    channel: "chrome",
+    headless: true,
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  });
   try {
     const viewport = { width: 390, height: 844 };
     const page = await openPage(browser, { viewport, deviceScaleFactor: 2 });
@@ -173,6 +331,7 @@ try {
         checkMarket(page)
           .then(() => checkLayout(page))
           .then(() => checkRefusal(page)),
+        checkLadder(browser),
         checkVisitor(browser, "no-preference"),
         checkVisitor(browser, "reduce"),
       ]);

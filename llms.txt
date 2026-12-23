@@ -153,6 +153,9 @@ function Ladder({ book }: { book: OrderBook }) {
 - `useOrderBook(book, { levels, grouping })` returns the view. `useOrderBook(book, {}, (view) => view.mid)` renders only when the selected value has changed. Return a primitive or a stable object.
 - `useOrderBookLadder(book, { levels, grouping })` gives rows with `key`, `side`, `fraction` and display text for your own markup. It needs no DOM.
 - `createLadderFormat(view)` returns `formatPrice` and `formatSize`, which give every row the same number of decimals. Spread them on `OrderBookLadder` or pass them to `useOrderBookLadder`.
+- `<OrderBookLadder view layout="stacked" />` puts the asks above the bids. `children` replace the spread between them. The default is `layout="columns"`.
+- `onSelectLevel={({ side, price, size, total }) => ...}` makes the rows selectable. `side` is the side of the book, so `ask` is a price at which somebody sells. `price` is the text of the view, not of `formatPrice`, and with `grouping` it is the edge of the group.
+- `labels={{ bids: "Geld", asks: "Brief", ... }}` replaces words, `className` and `style` go to the outer element, and `style` also takes variables such as `"--db-bid"`. There is no theme prop: the colors follow the `color-scheme` of the page.
 - For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
 
 ## Common mistakes
@@ -166,6 +169,9 @@ function Ladder({ book }: { book: OrderBook }) {
 - Calling `createOrderBook` inside a component. Use `useOrderBookConnection`.
 - Calling `createMockFeed` or `defineAdapter` inside a component. Each render makes another one, and React stops with "Too many re-renders". Do it once, outside of the component.
 - Using a formatted price as a React key. Use `row.key` or `row.price`.
+- Putting a click handler around or into the ladder to find out the price. Rows move and get replaced between press and release. Use `onSelectLevel`.
+- Creating an `Intl.NumberFormat` in every call of `formatPrice` or `formatSize`. Create it once, outside of the component.
+- Showing another live book in the same ladder without a new `key`. A selection or a scroll position would carry over.
 - Importing from `depthbook/dist`. Only the paths in this file are public.
 - Connecting to real exchanges in automated tests. Use `createMockFeed()` or `createReplay()` from `"depthbook/testing"`.
 - Using it for orders, balances or trading decisions. The library has nothing for them.

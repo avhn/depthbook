@@ -6,7 +6,12 @@ import { compile, patience } from "./compile.js";
 test(
   "the code next to the book compiles and fits, whatever a visitor picks",
   async () => {
-    const choices: Choice[] = [{ symbol: "" }, { symbol: "", grouping: "0.5" }];
+    const choices: Choice[] = [
+      { symbol: "" },
+      { symbol: "", grouping: "0.5", isStacked: true },
+      { symbol: "", isSelecting: true },
+      { symbol: "", isStacked: true, isSelecting: true },
+    ];
     for (const { adapter, symbols } of sources) {
       for (const symbol of symbols)
         choices.push({ exchange: adapter.name, symbol, grouping: "100" });

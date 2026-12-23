@@ -248,9 +248,9 @@ export interface Adapter<S extends string = string, O extends object = object> {
    * compared with the `checksum` of a frame. While this runs, `getView` does not show the
    * levels that are being checked. */
   readonly checksum?: ((bids: readonly Level[], asks: readonly Level[]) => number) | undefined;
-  /** Levels per side that the exchange keeps up to date.
-   * @deprecated Return it from `connect` as `depth`. This one will be gone in 0.6.0. */
-  readonly feedDepth?: number | undefined;
+  /** Removed in 0.6.0, and named here so that TypeScript finds an adapter that still has it.
+   * @deprecated Return it from `connect` as `depth`. */
+  readonly feedDepth?: never;
 }
 /** The protocol of one connection. `connect` returns a new one every time, so it can hold state.
  * @example

@@ -16,8 +16,8 @@ const sections = [
   { path: "depthbook/bybit", files: ["bybit.ts"] },
   {
     path: "depthbook/react",
-    files: ["react.tsx", "format.ts"],
-    text: `The components work without a stylesheet. \`import "depthbook/react/styles.css"\` adds columns, depth bars and colors. Set these variables on any element around them:
+    files: ["react.tsx", "ladder.tsx", "format.ts"],
+    text: `The components work without a stylesheet. \`import "depthbook/react/styles.css"\` adds columns, depth bars and colors. Those of the ladder and the badge follow the \`color-scheme\` of the page. Set these variables on any element around them, or in the \`style\` of a ladder:
 
 - \`--db-bid\` and \`--db-ask\`: the color of each side, in the ladder and in the chart
 - \`--db-bar-opacity\`: strength of the depth bars
@@ -40,6 +40,7 @@ declare const replay: Replay;
 declare const message: string;
 declare const socket: Socket;
 declare const scheduler: Scheduler;
+declare const setPrice: (price: string) => void;
 `;
 
 interface Entry {
@@ -91,9 +92,11 @@ function entriesOf(source: string): Entry[] {
     /^export (?:interface|class|type|(?:async )?function|const) (\w+)/gm,
   )) {
     const entry = entries.find((candidate) => candidate.name === name);
-    if (!entry?.example) throw new Error(`${name} needs a doc comment with an @example`);
+    if (!entry?.example && !entry?.text.endsWith("@internal")) {
+      throw new Error(`${name} needs a doc comment with an @example`);
+    }
   }
-  return entries;
+  return entries.filter(({ example }) => example);
 }
 
 // The sources declare types before the code that needs them. Readers look for the adapter or

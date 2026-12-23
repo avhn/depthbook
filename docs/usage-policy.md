@@ -11,7 +11,7 @@ A name that is going away is marked `@deprecated` first and stays for at least o
 ## Runtimes
 
 - ES2022 with BigInt, `WebSocket`, `fetch` and `AbortController`. There is no CommonJS build.
-- Current browsers. The browser tests run in Chrome only.
+- Current browsers. The browser tests run in Chrome only. The stylesheet needs `color-mix()`, which Chrome and Edge have since version 111, Firefox since 113 and Safari since 16.2.
 - Node.js 22 or newer. Older versions have no `WebSocket`, so pass one with the `transport` option.
 - TypeScript 5.4 or newer, with `moduleResolution` set to `bundler`, `node16` or `nodenext`.
 - React 18 or newer for `depthbook/react`. The components need a DOM, the hooks do not.

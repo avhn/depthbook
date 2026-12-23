@@ -8,7 +8,7 @@ Everything you can import. This page is generated from the comments your editor 
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
 - `depthbook/kraken`: [`kraken`](#kraken), [`krakenChecksum`](#krakenchecksum), [`KrakenSymbol`](#krakensymbol), [`KrakenOptions`](#krakenoptions)
 - `depthbook/bybit`: [`bybit`](#bybit), [`BybitSymbol`](#bybitsymbol), [`BybitOptions`](#bybitoptions)
-- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderModel`](#laddermodel), [`OrderBookLadder`](#orderbookladder), [`LadderProps`](#ladderprops), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
+- `depthbook/react`: [`useOrderBookConnection`](#useorderbookconnection), [`useOrderBookStatus`](#useorderbookstatus), [`useOrderBook`](#useorderbook), [`BookInput`](#bookinput), [`BookSelector`](#bookselector), [`useOrderBookLadder`](#useorderbookladder), [`LadderModel`](#laddermodel), [`DepthChart`](#depthchart), [`DepthChartProps`](#depthchartprops), [`SyncStatusBadge`](#syncstatusbadge), [`SyncStatusBadgeProps`](#syncstatusbadgeprops), [`OrderBookLadder`](#orderbookladder), [`LadderLevel`](#ladderlevel), [`LadderRow`](#ladderrow), [`RowProps`](#rowprops), [`LadderLabels`](#ladderlabels), [`BookStyle`](#bookstyle), [`LadderProps`](#ladderprops), [`createLadderFormat`](#createladderformat), [`LadderFormat`](#ladderformat), [`LadderDecimals`](#ladderdecimals)
 - `depthbook/testing`: [`createReplay`](#createreplay), [`Replay`](#replay), [`createMockFeed`](#createmockfeed), [`MockFeed`](#mockfeed)
 
 ## `depthbook`
@@ -506,9 +506,9 @@ interface Adapter<S extends string = string, O extends object = object> {
    * compared with the `checksum` of a frame. While this runs, `getView` does not show the
    * levels that are being checked. */
   readonly checksum?: (bids: readonly Level[], asks: readonly Level[]) => number;
-  /** Levels per side that the exchange keeps up to date.
-   * @deprecated Return it from `connect` as `depth`. This one will be gone in 0.6.0. */
-  readonly feedDepth?: number;
+  /** Removed in 0.6.0, and named here so that TypeScript finds an adapter that still has it.
+   * @deprecated Return it from `connect` as `depth`. */
+  readonly feedDepth?: never;
 }
 ```
 
@@ -985,7 +985,7 @@ const options: BybitOptions = { depth: 200 };
 
 ## `depthbook/react`
 
-The components work without a stylesheet. `import "depthbook/react/styles.css"` adds columns, depth bars and colors. Set these variables on any element around them:
+The components work without a stylesheet. `import "depthbook/react/styles.css"` adds columns, depth bars and colors. Those of the ladder and the badge follow the `color-scheme` of the page. Set these variables on any element around them, or in the `style` of a ladder:
 
 - `--db-bid` and `--db-ask`: the color of each side, in the ladder and in the chart
 - `--db-bar-opacity`: strength of the depth bars
@@ -1123,54 +1123,6 @@ return bids.map((row) => (
 ));
 ```
 
-### `LadderRow`
-
-One row of a ladder, ready to show.
-
-```ts
-interface LadderRow extends PriceLevel {
-  /** Side of the book. */
-  readonly side: "bid" | "ask";
-  /** React key. It belongs to the price, not to the position in the list. */
-  readonly key: string;
-  /** `total` as a share of `maxTotal`, from 0 to 1: the length of a depth bar. */
-  readonly fraction: number;
-  /** Price after `formatPrice`. */
-  readonly displayPrice: string;
-  /** Size after `formatSize`. */
-  readonly displaySize: string;
-  /** Total after `formatSize`, or rounded to 8 significant digits without it. */
-  readonly displayTotal: string;
-}
-```
-
-Example:
-
-```tsx
-const bar = <span style={{ width: `${100 * row.fraction}%` }} />;
-```
-
-### `RowProps`
-
-Attributes for the element of a row. React wants the key separately.
-
-```ts
-interface RowProps {
-  /** Table semantics. Give the parent the role `rowgroup` or `table`. */
-  readonly role: "row";
-  /** Side of the row, for styles. */
-  readonly "data-side": LadderRow["side"];
-  /** Raw price, for event handlers and tests. */
-  readonly "data-price": string;
-}
-```
-
-Example:
-
-```tsx
-const element = <div key={row.key} {...getRowProps(row)} />;
-```
-
 ### `LadderModel`
 
 What `useOrderBookLadder` returns. It stays the same object until the book or a formatter changes.
@@ -1192,41 +1144,6 @@ Example:
 
 ```ts
 const { bids, asks, view }: LadderModel = useOrderBookLadder(book);
-```
-
-### `OrderBookLadder`
-
-Bids and asks as two tables that scroll on their own. Only the visible rows are mounted. Tab reaches a side, and the arrow keys, Page Up, Page Down, Home and End scroll it.
-
-```ts
-function OrderBookLadder(props: LadderProps): ReactElement;
-```
-
-Example:
-
-```tsx
-return <OrderBookLadder view={view} height={240} />;
-```
-
-### `LadderProps`
-
-Props of `OrderBookLadder`.
-
-```ts
-interface LadderProps extends LadderFormat {
-  /** What to show, from `useOrderBook` or `getView`. */
-  readonly view: OrderBookView;
-  /** Height of the rows of one side in CSS pixels, 320 by default. */
-  readonly height?: number;
-  /** Height of one row in CSS pixels, 28 by default. */
-  readonly rowHeight?: number;
-}
-```
-
-Example:
-
-```ts
-const props: LadderProps = { view, height: 320, rowHeight: 28 };
 ```
 
 ### `DepthChart`
@@ -1295,6 +1212,179 @@ Example:
 const props: SyncStatusBadgeProps = { status: book.getSnapshot().status };
 ```
 
+### `OrderBookLadder`
+
+The levels of a book, side by side or stacked. Each side scrolls on its own and keeps the best price in place while the book changes. Only the rows that you can see and a few around them are mounted and formatted.
+
+Tab reaches a side. The arrow keys, Page Up, Page Down, Home and End scroll it, or move from row to row if there is an `onSelectLevel`, and then Enter selects. Colors follow the `color-scheme` of the page.
+
+```ts
+function OrderBookLadder(props: LadderProps): ReactElement;
+```
+
+Example:
+
+```tsx
+return (
+  <OrderBookLadder view={view} layout="stacked" onSelectLevel={({ price }) => setPrice(price)} />
+);
+```
+
+### `LadderLevel`
+
+A level and the side of the book that it is on.
+
+```ts
+interface LadderLevel extends PriceLevel {
+  /** `bid` for somebody who wants to buy at this price, `ask` for somebody who wants to sell. */
+  readonly side: "bid" | "ask";
+}
+```
+
+Example:
+
+```ts
+const orderFor = ({ side, price }: LadderLevel) => ({ price, isBuy: side === "ask" });
+```
+
+### `LadderRow`
+
+One row of a ladder, ready to show.
+
+```ts
+interface LadderRow extends LadderLevel {
+  /** React key. It belongs to the price, not to the position in the list. */
+  readonly key: string;
+  /** `total` as a share of `maxTotal`, from 0 to 1: the length of a depth bar. */
+  readonly fraction: number;
+  /** Price after `formatPrice`. */
+  readonly displayPrice: string;
+  /** Size after `formatSize`. */
+  readonly displaySize: string;
+  /** Total after `formatSize`. */
+  readonly displayTotal: string;
+}
+```
+
+Example:
+
+```tsx
+const bar = <span style={{ width: `${100 * row.fraction}%` }} />;
+```
+
+### `RowProps`
+
+Attributes for the element of a row. React wants the key separately.
+
+```ts
+interface RowProps {
+  /** Table semantics. Give the parent the role `rowgroup` or `table`. */
+  readonly role: "row";
+  /** Side of the row, for styles. */
+  readonly "data-side": LadderRow["side"];
+  /** Raw price, for event handlers and tests. */
+  readonly "data-price": string;
+}
+```
+
+Example:
+
+```tsx
+const element = <div key={row.key} {...getRowProps(row)} />;
+```
+
+### `LadderLabels`
+
+The words in a ladder.
+
+```ts
+interface LadderLabels {
+  /** Name of the bids. Side by side, it is also the heading of their prices. */
+  readonly bids: string;
+  /** Name of the asks. Side by side, it is also the heading of their prices. */
+  readonly asks: string;
+  /** Heading of the prices in the stacked layout. */
+  readonly price: string;
+  /** Heading of the sizes. */
+  readonly size: string;
+  /** Heading of the running totals. */
+  readonly total: string;
+  /** What stands before the spread in the stacked layout. */
+  readonly spread: string;
+}
+```
+
+Example:
+
+```ts
+const german: LadderLabels = {
+  bids: "Geld",
+  asks: "Brief",
+  price: "Preis",
+  size: "Menge",
+  total: "Summe",
+  spread: "Spanne",
+};
+```
+
+### `BookStyle`
+
+Styles that can also set the CSS variables of the components.
+
+```ts
+type BookStyle = CSSProperties & {
+  readonly [variable: `--db-${string}`]: string | number | undefined;
+```
+
+Example:
+
+```ts
+const wide: BookStyle = { maxWidth: 720, "--db-bar-opacity": 0.15 };
+```
+
+### `LadderProps`
+
+Props of `OrderBookLadder`.
+
+```ts
+interface LadderProps extends LadderFormat {
+  /** What to show, from `useOrderBook` or `getView`. */
+  readonly view: OrderBookView;
+  /** `columns` puts bids and asks side by side, or below each other if there is no room, and is
+   * the default. `stacked` puts the asks above the bids, so that the best prices meet. */
+  readonly layout?: "columns" | "stacked";
+  /** Height of the rows of one side in CSS pixels, 320 by default. */
+  readonly height?: number;
+  /** Height of one row in CSS pixels, 28 by default. */
+  readonly rowHeight?: number;
+  /** Makes the rows selectable, with a mouse, a finger or the keyboard. It receives the level
+   * that was on screen when the press began, even if the row has moved since. Nothing is
+   * selected if somebody scrolls, moves by about 10 pixels, lets go outside of the list, or if
+   * the book has lost its prices in between.
+   *
+   * Each side is then a `listbox` with an `option` per row, and no longer a `table`.
+   *
+   * With `grouping`, the price is the edge of its group: a bid is rounded down, an ask up. If
+   * you switch between two books that are both live, give each ladder its own `key`. */
+  readonly onSelectLevel?: (level: LadderLevel) => void;
+  /** Words to use instead of the English ones. */
+  readonly labels?: Partial<LadderLabels>;
+  /** Another class for the outer element, next to `db-ladder`. */
+  readonly className?: string;
+  /** Styles for the outer element. */
+  readonly style?: BookStyle;
+  /** What stands between asks and bids in the stacked layout, for example the last trade. The
+   * spread by default. */
+  readonly children?: ReactNode;
+}
+```
+
+Example:
+
+```ts
+const props: LadderProps = { view, layout: "stacked", height: 224, rowHeight: 28 };
+```
+
 ### `createLadderFormat`
 
 Print every row with the same number of decimals, so that the columns line up. Name the places yourself if they should not change with the visible levels.
@@ -1322,7 +1412,8 @@ How to print prices and sizes. It changes what is shown, never what is sorted or
 
 ```ts
 interface LadderFormat {
-  /** Receives the price text of the view. Without it the text is shown unchanged. */
+  /** Receives the price text of the view, or a spread in plain digits. Without it the text is
+   * shown unchanged. */
   readonly formatPrice?: (price: string) => string;
   /** Receives a size as text, or a running total as a number. */
   readonly formatSize?: (quantity: string | number) => string;

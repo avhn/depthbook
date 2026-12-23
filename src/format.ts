@@ -1,3 +1,4 @@
+import { usedPlacesOf } from "./book.js";
 import type { OrderBookView } from "./types.js";
 
 /** How to print prices and sizes. It changes what is shown, never what is sorted or compared.
@@ -5,7 +6,8 @@ import type { OrderBookView } from "./types.js";
  * const format: LadderFormat = { formatPrice: (price) => `$${price}` };
  */
 export interface LadderFormat {
-  /** Receives the price text of the view. Without it the text is shown unchanged. */
+  /** Receives the price text of the view, or a spread in plain digits. Without it the text is
+   * shown unchanged. */
   readonly formatPrice?: ((price: string) => string) | undefined;
   /** Receives a size as text, or a running total as a number. */
   readonly formatSize?: ((quantity: string | number) => string) | undefined;
@@ -31,14 +33,7 @@ function places(view: OrderBookView, field: "price" | "size", digits: number | u
   }
   let maxPlaces = 0;
   for (const side of [view.bids, view.asks]) {
-    for (const row of side) {
-      const text = row[field];
-      const dot = text.indexOf(".");
-      if (dot === -1) continue;
-      let end = text.length;
-      while (text[end - 1] === "0" && end - dot - 1 > maxPlaces) end--;
-      maxPlaces = Math.max(maxPlaces, end - dot - 1);
-    }
+    for (const row of side) maxPlaces = Math.max(maxPlaces, usedPlacesOf(row[field]));
   }
   return maxPlaces;
 }
@@ -54,6 +49,11 @@ function fixed(value: string | number, digits: number) {
   const rounded = fraction[digits]! >= "5" ? units + 1n : units;
   const text = rounded.toString().padStart(digits + 1, "0");
   return digits ? `${text.slice(0, -digits)}.${text.slice(-digits)}` : text;
+}
+
+/** A number in plain digits. JavaScript would print a small one as 1e-7. @internal */
+export function plain(value: number) {
+  return value.toLocaleString("en", { maximumFractionDigits: 20, useGrouping: false });
 }
 
 /** Print every row with the same number of decimals, so that the columns line up. Name the
@@ -72,7 +72,9 @@ export function createLadderFormat(
   const pricePlaces = places(view, "price", decimals.price);
   const sizePlaces = places(view, "size", decimals.size);
   return {
-    formatPrice: (value) => fixed(value, pricePlaces),
+    // Rows in steps of 10 have no decimals, but the spread between them still does.
+    formatPrice: (value) =>
+      fixed(value, decimals.price ?? Math.max(pricePlaces, usedPlacesOf(value))),
     formatSize: (value) => fixed(value, sizePlaces),
   };
 }

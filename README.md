@@ -181,7 +181,21 @@ When the page cannot keep up, the simulated market slows down. A real one would 
 
 The hooks need no DOM, so they work in React Native too. `useOrderBook` and `useOrderBookLadder` also take options in place of the book, and then each call opens a connection of its own.
 
-`OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The ladder mounts only the rows you can see and scrolls with the keyboard. The chart describes itself in text for screen readers.
+`OrderBookLadder`, `DepthChart` and `SyncStatusBadge` are ready-made components for the browser. The chart describes itself in text for screen readers. The ladder shows bids and asks side by side, or stacked with the best prices in the middle, and mounts only the rows you can see and a few around them:
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/ladder-dark.png"><img src="https://raw.githubusercontent.com/avhn/depthbook/main/.github/assets/ladder.png" width="480" alt="A stacked ladder: seven asks in red, the spread, and seven bids in green, each with price, size and total. The bid under the pointer is highlighted."></picture>
+
+```tsx
+<OrderBookLadder
+  view={view}
+  layout="stacked"
+  onSelectLevel={({ side, price }) => console.log(side, price)}
+/>
+```
+
+With `onSelectLevel`, people can select a row with a mouse, a finger or the keyboard. Prices keep moving meanwhile, so you get the level that was under the pointer when the press began, not the one that has taken its place. [This recipe](docs/recipes.md#select-a-price) fills in a form with it.
+
+The colors of the ladder follow the `color-scheme` of your page. [CSS variables](docs/api.md#depthbookreact) change them, also those of the chart, and `labels` changes the words.
 
 ## Testing without a network
 
@@ -195,7 +209,7 @@ Minified and gzipped, without React:
 | ------------------------------------- | ------------: |
 | `depthbook`                           |        6.6 kB |
 | One exchange                          | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core |        8.9 kB |
+| `depthbook/react`, including the core |       10.1 kB |
 | `depthbook/testing`                   |        1.1 kB |
 
 With a bundler, an app that imports only `createOrderBook` gets 6.0 kB. CI fails when an import exceeds its budget or the size stated here.
