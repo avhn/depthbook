@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent, type ReactElement } from "react";
 import { usedPlacesOf } from "./book.js";
 import { plain, type LadderFormat } from "./format.js";
-import type { BookStyle, LadderLevel } from "./ladder.js";
+import { isActiveElement, type BookStyle, type LadderLevel } from "./ladder.js";
 import type { OrderBookView } from "./types.js";
 
 /** The words in a chart. Where a ladder has the same word, it has the same name, so one object can
@@ -355,8 +355,13 @@ export function DepthChart({
           aria-valuetext={speech?.text ?? textOf(quote)}
           value={Math.round(chosen)}
           onChange={({ target }) => choose(Number(target.value))}
-          onFocus={() => choose(chosen)}
-          onBlur={() => setSpeech(undefined)}
+          onFocus={() => {
+            // Back from another window, the reading is still there.
+            if (!speech) choose(chosen);
+          }}
+          onBlur={({ currentTarget }) => {
+            if (!isActiveElement(currentTarget)) setSpeech(undefined);
+          }}
           style={{
             position: "absolute",
             inset: 0,

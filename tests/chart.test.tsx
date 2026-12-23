@@ -309,6 +309,19 @@ test("a frame shows that keys move the reading, but not after a click", () => {
   expect(slider.value).toBe("75");
 });
 
+test("the reading stays as it is while another window has the focus", () => {
+  const { slider, plot, reading } = chart();
+  const frame = () => plot.querySelector("svg")!.parentElement!.style.outline;
+  fireEvent.click(plot, { clientX: 60 });
+  // The slider stays the active element of its page.
+  fireEvent.blur(slider);
+  expect(reading()[0]).toBe("Price 98");
+  fireEvent.focus(slider);
+  expect([reading()[0], frame()]).toEqual(["Price 98", ""]);
+  act(() => slider.blur());
+  expect(reading()[0]).toBe("Midpoint 100");
+});
+
 test("nothing is read any more after the chart was only a picture for a while", () => {
   const { point, slider, reading, rerender } = chart();
   act(() => slider.focus());
