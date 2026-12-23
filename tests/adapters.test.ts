@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createOrderBook, type OrderBookOptions, type Level } from "depthbook";
 import { binance } from "depthbook/binance";
 import { okx, okxChecksum } from "depthbook/okx";
-import { coinbase } from "depthbook/coinbase";
+import { coinbase, type CoinbaseSymbol } from "depthbook/coinbase";
 import { createReplay } from "depthbook/testing";
 import { clock } from "./helper.js";
 import { kraken } from "depthbook/kraken";
@@ -204,6 +204,41 @@ test("Coinbase advances sequence for control messages, merges batched events and
   expect(book.getView().spread).toBe(0);
   send(5, "l2_data", [event("update", "bid")]);
   expect(book.getSnapshot().status).toMatchObject({ error: { code: "gap" } });
+});
+test("Coinbase drops a product that it had confirmed", () => {
+  const feed = coinbase.connect("BTC-USD");
+  const send = (sequence_num: number, channel: string, events: object[]) =>
+    feed.parse(
+      JSON.stringify({ channel, sequence_num, timestamp: "2026-01-01T00:00:00Z", events }),
+    );
+  const empty = [{ subscriptions: {} }];
+  expect(() => send(0, "subscriptions", empty)).toThrow("Unknown product");
+  send(0, "l2_data", [{ type: "snapshot", product_id: "BTC-USD", updates: [] }]);
+  expect(send(1, "subscriptions", [{ subscriptions: { level2: ["BTC-USD"] } }])).toHaveLength(1);
+  // It existed a moment ago, so this is worth another attempt.
+  expect(() => send(2, "subscriptions", empty)).toThrow(
+    expect.objectContaining({ code: "invalid", message: "Coinbase ended the subscription" }),
+  );
+});
+test("Coinbase answers for dollars when somebody asks for USDC", () => {
+  const message = (product: string) =>
+    JSON.stringify({
+      channel: "l2_data",
+      sequence_num: 0,
+      timestamp: "2026-01-01T00:00:00Z",
+      events: [{ type: "snapshot", product_id: product, updates: [] }],
+    });
+  const open = (symbol: CoinbaseSymbol) => coinbase.connect(symbol);
+  expect(open("BTC-USDC").parse(message("BTC-USD"))).toHaveLength(1);
+  // This one has a book of its own.
+  expect(open("USDT-USDC").parse(message("USDT-USDC"))).toHaveLength(1);
+  for (const [symbol, product] of [
+    ["BTC-USDC", "ETH-USD"],
+    ["BTC-USD", "BTC-USDC"],
+    ["BTC-USDT", "BTC-USD"],
+  ] as const) {
+    expect(() => open(symbol).parse(message(product))).toThrow("Unexpected market data");
+  }
 });
 test("Binance and OKX say when they are about to close a connection", () => {
   const shutdown = '{"e":"serverShutdown","E":1770123456789,"T":1770124000000}';

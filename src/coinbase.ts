@@ -44,6 +44,8 @@ export const coinbase = defineAdapter<CoinbaseSymbol>({
   sequence: (previous, delta) => (delta.seq === previous + 1 ? "apply" : "gap"),
   connect(symbol) {
     let hasSnapshot = false;
+    // Dollars and USDC share most books, and Coinbase calls such a book BTC-USD in every answer.
+    const names: unknown[] = [symbol, symbol.replace(/-USDC$/, "-USD")];
     return {
       url: "wss://advanced-trade-ws.coinbase.com",
       subscribe: ["level2", "heartbeats"].map((channel) =>
@@ -57,12 +59,12 @@ export const coinbase = defineAdapter<CoinbaseSymbol>({
         const bids: Level[] = [];
         const asks: Level[] = [];
         if (message.channel === "subscriptions" || message.channel === "heartbeats") {
-          // After the snapshot, skipping control messages would create false sequence gaps.
-          if (hasSnapshot) return [{ kind: "delta", seq, ts, bids, asks }];
           if (message.channel === "subscriptions" && subscribedToNothing(message.events)) {
+            if (hasSnapshot) invalid("Coinbase ended the subscription");
             reject("Unknown product");
           }
-          return [];
+          // After the snapshot, skipping control messages would create false sequence gaps.
+          return hasSnapshot ? [{ kind: "delta", seq, ts, bids, asks }] : [];
         }
         if (message.channel !== "l2_data") invalid();
 
@@ -71,7 +73,7 @@ export const coinbase = defineAdapter<CoinbaseSymbol>({
         if (!events.length) invalid();
         for (const row of events) {
           const event = object(row);
-          if (event.product_id !== symbol) invalid();
+          if (!names.includes(event.product_id)) invalid();
           if (event.type !== "snapshot" && event.type !== "update") invalid();
           if (event.type === "snapshot") {
             if (row !== events[0]) invalid();
