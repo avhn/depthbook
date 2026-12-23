@@ -1,6 +1,6 @@
 {
   "name": "depthbook",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Realtime order books from public exchange feeds, for TypeScript and React",
   "license": "MIT",
   "author": "Mert Dede",

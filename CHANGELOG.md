@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.9.0
+
+The last release before 1.0.0. The status of a book has six states instead of ten, a few names have changed, and the [usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md#versions) says what can change from 1.0.0 on. That release will only remove the names that are marked `@deprecated` in this one.
+
+### New
+
+- **The ladder follows the keyboard.** When prices came and went above a row that somebody had reached with the arrow keys, that row moved out of sight. Now the list moves with it, until somebody scrolls, presses or leaves.
+- The [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md#depthbookreact) has a blue and an orange for people who cannot tell green from red. A test measures the difference as they see it.
+- `SyncStatusBadge` takes `className` and `style`, like the ladder and the chart.
+- `JSON.stringify` keeps the message of a `BookError`. It used to lose it.
+- An error of the connection names the host, for example `OKX BTC-USDT: Connection to ws.okx.com closed (1006)`. An error about a wrong frame from an adapter of your own has the code `invalid` and quotes the frame.
+- CI runs the demo in Firefox and WebKit too.
+
+### Changed
+
+These need a change in your code if you use them. TypeScript points to most of them.
+
+- `status.state` is `idle`, `connecting`, `live`, `resyncing`, `error` or `closed`. Delete the other cases. `buffering`, `snapshot` and `replaying` are `connecting` now, and `stale` is `resyncing` with the error code `stale`.
+- `resyncing` lasts until the book is live again and keeps the last error. Before, it ended when the next attempt began. The state `error` always means that the book has stopped. Before, every failure except a silence passed through it.
+- The command line ends with 2 and not 1 if the exchange does not know the market or, without `--watch`, if no group of `--grouping` is complete. Trying again would not help. In its JSON, `exchange` is in small letters, like the argument: `binance`, not `Binance`.
+- The symbol of the simulated market is `DEMO` and no longer `MOCK`.
+- An adapter of your own that requests its snapshot: return `"confirmed"` from `parse` for the answer to `ping`. An empty array no longer makes the book live. If you keep it, a market without an update within `staleMs` fails with `stale` and connects again, over and over.
+- `firstSeq` of a frame has to be a nonnegative safe integer, like `seq`. Anything else fails with `invalid`. An adapter that sends a checksum without a `checksum` function, or makes no snapshot of the answer to its request, stops with `rejected` and no longer tries again without end.
+- `okxChecksum` is gone. OKX stopped sending checksums in June.
+- `BookStyle` lists the documented variables, so TypeScript no longer accepts any other name that starts with `--db-`.
+- Every word of `LadderLabels` and `DepthChartLabels` is optional. Code that reads one from a variable of that type can get `undefined`.
+- If your CSS sets a variable that the stylesheet uses for itself, such as `--db-bid-color`, set the documented one instead: `--db-bid`.
+
+These names have changed. The old ones work until 1.0.0, and your editor crosses them out:
+
+| Before                                          | Now                                                                                                                                                                                        |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createMockFeed`, `MockFeed`, `MockFeedOptions` | `createDemoMarket`, `DemoMarket`, `DemoMarketOptions`                                                                                                                                      |
+| `injectGap()`                                   | `dropUpdate()`                                                                                                                                                                             |
+| `delay` of `resyncing`                          | `delayMs`. TypeScript now says that `delay` can be undefined                                                                                                                               |
+| `speed` for Binance                             | `updateMs`                                                                                                                                                                                 |
+| `LadderProps`                                   | `OrderBookLadderProps`                                                                                                                                                                     |
+| `on("resync")`                                  | `on("status")`, when the state is `resyncing`. It comes before `error`, not after                                                                                                          |
+| `depthLimit`                                    | `levels` of `getView`, or the depth option of an adapter. `depthLimit` counted levels before they were grouped and `levels` counts groups, so a grouped view can reach further than before |
+
+These happen without a change in your code:
+
+- A book changes once per message. Some messages contain several changes, and code that read the book between them could see half of a message.
+- `streamOrderBook` goes on while its browser tab is hidden. It runs every 16 ms at most, and no longer once per display frame.
+- A book without `update` listeners plans no frames and no timers for them.
+- `seq` and `ts` are null whenever the book is not live, and `updates` leaves out a snapshot that nobody has seen yet.
+- If a listener throws and nobody listens to `error`, the error is logged.
+- The core grew from 6.8 to 7.4 kB, and `depthbook/react` with everything in it from 11.5 to 12.6 kB (minified, gzip). The old names are part of that.
+
+### Fixed
+
+- The second connection that checks a quiet market could take over with older prices, if its last change had the same time as that of the first. Now both books have to be equal then. Binance was not affected, because its numbers decide.
+- Markets in USDC on Coinbase, such as `BTC-USDC`, never got any prices. Coinbase keeps one book for dollars and USDC and calls it `BTC-USD`, and that looked like an answer for another market.
+- `npx depthbook` with `--grouping` took a market without orders for one whose step is too large.
+- `createLadderFormat` wrote a negative spread wrongly if it had to be rounded, for example `0.-5` for -0.054. A spread is negative while a bid is above an ask.
+- A listener could still hear one more event after an earlier listener had removed it.
+- A list of the ladder that somebody had scrolled went blank when it moved in the page, for example in a watchlist that is sorted again. So did one that had been scrolled before React was there.
+- The arrow keys, Page Up, Page Down, Home, End and Enter belong to the browser again while Ctrl, Alt or Cmd is down.
+- Inside an area that scrolls, the stacked ladder could make the page around it scroll too.
+- The chart keeps its reading while another window has the focus. In a chart that is too narrow for it, a number is left out and no longer cut off.
+- `createLadderFormat` with fixed decimals could round a size and the total of the same amount in different directions: 1.005 to 1.01 and 1.00.
+- Coinbase can end a subscription that it has confirmed. The book now connects again instead of waiting.
+- An old snapshot that an exchange sends a second time took a live book back in time. If both its number and its time are lower than those of the book, the book now connects again.
+- A label that is `undefined`, such as a missing translation, stays English. It used to be empty.
+
 ## 0.8.0
 
 `createTestMarket` gives the tests of your app a market with the prices and failures you choose. The documentation is now on the website.
