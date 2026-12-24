@@ -2,7 +2,7 @@
 
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.
 
-- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`groupingSteps`](#groupingsteps), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
+- `depthbook`: [`createOrderBook`](#createorderbook), [`defineAdapter`](#defineadapter), [`createManualBook`](#createmanualbook), [`ManualLevel`](#manuallevel), [`ManualPrices`](#manualprices), [`ManualBook`](#manualbook), [`readOrderBook`](#readorderbook), [`streamOrderBook`](#streamorderbook), [`groupingSteps`](#groupingsteps), [`ReadOptions`](#readoptions), [`StreamOptions`](#streamoptions), [`OrderBookReading`](#orderbookreading), [`StreamedOrderBook`](#streamedorderbook), [`OrderBookOptions`](#orderbookoptions), [`OrderBook`](#orderbook), [`ViewOptions`](#viewoptions), [`OrderBookView`](#orderbookview), [`PriceLevel`](#pricelevel), [`BookSnapshot`](#booksnapshot), [`SyncStatus`](#syncstatus), [`BookEvents`](#bookevents), [`BookError`](#bookerror), [`ErrorCode`](#errorcode), [`Cancel`](#cancel), [`Adapter`](#adapter), [`Feed`](#feed), [`SnapshotRequest`](#snapshotrequest), [`Frame`](#frame), [`Level`](#level), [`Sequence`](#sequence), [`Transport`](#transport), [`Socket`](#socket), [`Scheduler`](#scheduler)
 - `depthbook/binance`: [`binance`](#binance), [`BinanceSymbol`](#binancesymbol), [`BinanceOptions`](#binanceoptions)
 - `depthbook/okx`: [`okx`](#okx), [`OkxSymbol`](#okxsymbol)
 - `depthbook/coinbase`: [`coinbase`](#coinbase), [`CoinbaseSymbol`](#coinbasesymbol)
@@ -53,6 +53,93 @@ const custom = defineAdapter({
   }),
   sequence: (previous, { seq }) => (seq === previous + 1 ? "apply" : "gap"),
 });
+```
+
+### `createManualBook`
+
+Create a book for prices that your app already receives. It opens no connection. Hand it the whole book whenever that changes, and it sorts, groups and adds up like `createOrderBook`.
+
+It cannot notice what you do not tell it. Call `clear` when your connection breaks, and drop messages that arrive late. If your feed sends single changes, describe it with `defineAdapter` instead, and the book finds out when one is missing.
+
+```ts
+function createManualBook(): ManualBook;
+```
+
+Example:
+
+```ts
+const book = createManualBook();
+book.subscribe(() => console.log(book.getView({ levels: 5, grouping: "0.5" })));
+book.replace({ bids: [["99", "2"]], asks: [["101", "1"]] });
+// When the connection breaks:
+book.clear();
+```
+
+### `ManualLevel`
+
+One price and the size at it. Text keeps its digits. A number is written out in plain ones, so `1e-7` becomes `0.0000001`, but digits that it has already lost do not come back.
+
+```ts
+type ManualLevel = readonly [price: string | number, size: string | number];
+```
+
+Example:
+
+```ts
+const levels: ManualLevel[] = [
+  ["10.50", "2"],
+  [10.4, 0.5],
+];
+```
+
+### `ManualPrices`
+
+Every level that there is, on both sides and in any order. If a price comes twice, the last one counts, and a size of zero means that there is nothing.
+
+```ts
+interface ManualPrices {
+  /** All bids. An empty list if nobody wants to buy. */
+  readonly bids: readonly ManualLevel[];
+  /** All asks. An empty list if nobody wants to sell. */
+  readonly asks: readonly ManualLevel[];
+}
+```
+
+Example:
+
+```ts
+const prices: ManualPrices = { bids: [["99", "2"]], asks: [["101", "1"]] };
+```
+
+### `ManualBook`
+
+An order book that you fill yourself. The methods do not use `this`, so you can pass them around.
+
+```ts
+interface ManualBook {
+  /** Show these prices instead of the ones before. If one of them cannot be read, the book is
+   * cleared and this throws a `BookError` with the code `invalid`. */
+  readonly replace: (prices: ManualPrices) => void;
+  /** Take the prices away, because the connection is lost or another market is next. */
+  readonly clear: () => void;
+  /** Read prices. Null before the first `replace` and after `clear`. A market without orders is
+   * not null, but a view with two empty sides. The same object until the book changes. Throws if
+   * `levels` is not a positive integer or `grouping` is not positive decimal text. */
+  readonly getView: (options?: ViewOptions) => OrderBookView | null;
+  /** Be told about changes, before `replace` or `clear` returns. If a listener changes the book
+   * itself, the ones after it hear only of the newest state. What a listener throws is logged. */
+  readonly subscribe: (listener: () => void) => Cancel;
+}
+```
+
+Example:
+
+```ts
+const view = useSyncExternalStore(
+  manual.subscribe,
+  () => manual.getView({ levels: 10 }),
+  () => null,
+);
 ```
 
 ### `readOrderBook`
@@ -279,9 +366,13 @@ interface ViewOptions {
   /** Rows per side, counted after grouping. A positive integer, 20 by default. */
   readonly levels?: number;
   /** Price step as decimal text, such as `"0.5"`. Bids round down and asks round up, so a
-   * grouped price is never better than the real one. A group that reaches beyond the last level
-   * of the book is left out, so a very large step can leave no rows. Ungrouped by default. */
+   * grouped price is never better than the real one. If an exchange sends only part of its
+   * levels, a group that reaches beyond the last one is left out, so a very large step can leave
+   * no rows. Ungrouped by default. */
   readonly grouping?: string;
+  /** Also give every row its worth in the quote asset, such as the dollars in BTC-USD, as
+   * `quoteSize` and `quoteTotal`. Off by default. */
+  readonly quote?: boolean;
 }
 ```
 
@@ -293,7 +384,7 @@ const view = book.getView({ levels: 20, grouping: "0.05" });
 
 ### `OrderBookView`
 
-Both sides of the book, best price first. Empty unless the book is live. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. The midpoint can have one decimal more than the prices.
+Both sides of the book, best price first. With a book from `createOrderBook`, they are empty unless it is live. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. The midpoint can have one decimal more than the prices.
 
 ```ts
 interface OrderBookView {
@@ -332,6 +423,13 @@ interface PriceLevel {
   readonly size: string;
   /** Sizes added up from the best price to this row. A number, for display only. */
   readonly total: number;
+  /** Price times size in the quote asset, as exact decimal text. A group adds up its levels at
+   * their own prices, not at its edge. Only there if the view was read with `quote`. */
+  readonly quoteSize?: string;
+  /** The `quoteSize` of all rows from the best price to this one. A number, for display only.
+   * Divided by `total`, it is the average price down to this row. Only there if the view was read
+   * with `quote`. */
+  readonly quoteTotal?: number;
 }
 ```
 

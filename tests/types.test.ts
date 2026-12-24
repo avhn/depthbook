@@ -1,5 +1,6 @@
 import { expect, expectTypeOf, test } from "bun:test";
 import {
+  createManualBook,
   createOrderBook,
   defineAdapter,
   type OrderBook,
@@ -8,6 +9,8 @@ import {
   type OrderBookView,
   type SyncStatus,
   type BookError,
+  type Level,
+  type PriceLevel,
 } from "depthbook";
 import { binance, type BinanceOptions, type BinanceSymbol } from "depthbook/binance";
 import { okx } from "depthbook/okx";
@@ -128,4 +131,25 @@ test("markets of different exchanges fit in one list or prop", () => {
     { adapter: coinbase, symbol: "BTC-USD" },
   ] as const;
   for (const market of plain) createOrderBook(market);
+});
+
+test("a manual book takes numbers, wants both sides and can have no view", () => {
+  const book = createManualBook();
+  expectTypeOf(book.getView()).toEqualTypeOf<OrderBookView | null>();
+  const levels: readonly Level[] = [["1", "2"]];
+  book.replace({ bids: levels, asks: [[3, "4"]] });
+  const wrong = () => {
+    // @ts-expect-error a missing side is a mistake and not an empty one
+    book.replace({ bids: levels });
+    // @ts-expect-error a level is a pair
+    book.replace({ bids: [{ price: "1", size: "2" }], asks: [] });
+    // @ts-expect-error an adapter still has to keep the text of the exchange
+    [1, 2] satisfies Level;
+    // @ts-expect-error the hooks need a status, and this book has none
+    ((_: BookInput) => {})(book);
+  };
+  expectTypeOf(wrong).toBeFunction();
+  // A row that somebody has made for a test before 1.1.0.
+  const row: PriceLevel = { price: "1", size: "2", total: 2 };
+  expectTypeOf(row.quoteTotal).toEqualTypeOf<number | undefined>();
 });

@@ -69,13 +69,18 @@ export interface ViewOptions {
   /** Rows per side, counted after grouping. A positive integer, 20 by default. */
   readonly levels?: number | undefined;
   /** Price step as decimal text, such as `"0.5"`. Bids round down and asks round up, so a
-   * grouped price is never better than the real one. A group that reaches beyond the last level
-   * of the book is left out, so a very large step can leave no rows. Ungrouped by default. */
+   * grouped price is never better than the real one. If an exchange sends only part of its
+   * levels, a group that reaches beyond the last one is left out, so a very large step can leave
+   * no rows. Ungrouped by default. */
   readonly grouping?: string | undefined;
+  /** Also give every row its worth in the quote asset, such as the dollars in BTC-USD, as
+   * `quoteSize` and `quoteTotal`. Off by default. */
+  readonly quote?: boolean | undefined;
 }
-/** Both sides of the book, best price first. Empty unless the book is live. Totals, spread and
- * midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not
- * 0.09999999999854481. The midpoint can have one decimal more than the prices.
+/** Both sides of the book, best price first. With a book from `createOrderBook`, they are empty
+ * unless it is live. Totals, spread and midpoint are numbers for display, without the noise of
+ * floating point: a spread of 0.1 is not 0.09999999999854481. The midpoint can have one decimal
+ * more than the prices.
  * @example
  * const { bids, asks, spread } = book.getView();
  * console.log(bids[0]?.price, asks[0]?.price, spread);
@@ -106,6 +111,13 @@ export interface PriceLevel {
   readonly size: string;
   /** Sizes added up from the best price to this row. A number, for display only. */
   readonly total: number;
+  /** Price times size in the quote asset, as exact decimal text. A group adds up its levels at
+   * their own prices, not at its edge. Only there if the view was read with `quote`. */
+  readonly quoteSize?: string | undefined;
+  /** The `quoteSize` of all rows from the best price to this one. A number, for display only.
+   * Divided by `total`, it is the average price down to this row. Only there if the view was read
+   * with `quote`. */
+  readonly quoteTotal?: number | undefined;
 }
 /** Everything about the book except its prices. The same object until something changes. It is not
  * the snapshot that an exchange sends.

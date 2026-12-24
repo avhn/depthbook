@@ -8,7 +8,7 @@ const introduction = `# API reference
 Everything you can import. This page is generated from the comments your editor shows, and every example is compiled. The [recipes](recipes.md) show how the parts work together.`;
 
 const sections = [
-  { path: "depthbook", files: ["connection.ts", "read.ts", "steps.ts", "types.ts"] },
+  { path: "depthbook", files: ["connection.ts", "manual.ts", "read.ts", "steps.ts", "types.ts"] },
   { path: "depthbook/binance", files: ["binance.ts"] },
   { path: "depthbook/okx", files: ["okx.ts"] },
   { path: "depthbook/coinbase", files: ["coinbase.ts"] },
@@ -40,6 +40,7 @@ Green and red look alike to many color-blind people. Blue and orange do not. \`l
 // What the examples take for granted.
 const context = `
 declare const book: OrderBook;
+declare const manual: ManualBook;
 declare const view: OrderBookView;
 declare const status: SyncStatus;
 declare const row: LadderRow;
@@ -185,7 +186,12 @@ export async function examples() {
       const start = /\bawait\b/.test(example) ? "async function" : "function";
       return `export ${start} use${name}${index}() {\n${example}\n}`;
     });
-  return [`import { useEffect } from "react";`, ...imports, context, ...functions].join("\n");
+  return [
+    `import { useEffect, useSyncExternalStore } from "react";`,
+    ...imports,
+    context,
+    ...functions,
+  ].join("\n");
 }
 
 if (import.meta.main) await Bun.write(`${root}/docs/api.md`, await reference());

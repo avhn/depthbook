@@ -10,6 +10,7 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | `src/connection.ts`, `src/time.ts`                                       | Connections, timers, retries, events, second connections, new snapshots                                                       |
 | `src/read.ts`, `src/cli.ts`                                              | Reading once or in a loop, and the command line                                                                               |
+| `src/manual.ts`                                                          | A book that the app fills, without a connection                                                                               |
 | `src/book.ts`, `src/steps.ts`                                            | Sorted levels, grouping, views, suitable steps                                                                                |
 | `src/types.ts`, `src/index.ts`                                           | Public types and `BookError`, and what the package exports                                                                    |
 | `src/{binance,okx,coinbase,kraken,bybit}.ts`, `src/wire.ts`              | One exchange each, and the checks they share                                                                                  |
@@ -31,7 +32,8 @@ depthbook keeps order books from public exchange feeds in sync and shows no pric
 5. Deadlines go by the time of day, because timers stand still while a computer sleeps. One timer per connection checks all of them except the ping, so a message only notes the time.
 6. An accepted message changes the metadata at once. `update` listeners run at most once per frame, and without one the book plans nothing. `getSnapshot` and `getView` return the same object until something changes.
 7. The ladder keeps the row under the keyboard in view by setting `scrollTop` before the browser paints. A wheel, a press or any scrolling that is not its own ends that. It never scrolls the page. Handlers go by where the list really is, never by what was rendered last: React 18 can render an update of the book between an event and its state.
-8. The core imports neither React nor any package. Public types are readonly and contain no `any`. Imports in `src` end in `.js`. Examples import only what the package exports.
+8. A manual book shows all of the last `replace` or nothing. If a level cannot be read, clear it, then throw. It has no timer and no status, and nobody else can tell whether its prices are still right.
+9. The core imports neither React nor any package. Public types are readonly and contain no `any`. Imports in `src` end in `.js`. Examples import only what the package exports.
 
 ## Checks
 

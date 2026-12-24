@@ -8,7 +8,7 @@
   <a href="https://www.npmjs.com/package/depthbook"><img alt="npm" src="https://img.shields.io/npm/v/depthbook"></a>
   <a href="https://github.com/avhn/depthbook/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/avhn/depthbook/ci.yml?branch=main&label=ci"></a>
   <a href="https://github.com/avhn/depthbook/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/avhn/depthbook"></a>
-  <a href="#size"><img alt="Core: 7.3 kB gzip" src="https://img.shields.io/badge/core-7.3%20kB%20gzip-249af0"></a>
+  <a href="#size"><img alt="Core: 7.9 kB gzip" src="https://img.shields.io/badge/core-7.9%20kB%20gzip-249af0"></a>
   <a href="#size"><img alt="Runtime dependencies: 0" src="https://img.shields.io/badge/dependencies-0-249af0"></a>
 </p>
 
@@ -164,6 +164,8 @@ A bid is an offer to buy and an ask an offer to sell. The highest bid and the lo
 
 Without grouping, prices and sizes are the exact text the exchange sent. Totals, spread and midpoint are numbers for display, without the noise of floating point: a spread of 0.1 is not 0.09999999999854481. `getSnapshot` returns everything but the prices, such as the status and the time of the last message. `book.close()` disconnects and empties the book, and `start()` opens it again.
 
+With `quote: true`, every row also has its worth in the quote asset: `quoteSize` is price times size, and `quoteTotal` adds that up. So `quoteTotal / total` is the average price down to that row.
+
 `book.subscribe(listener)` calls your function after a change, at most once per display frame, however many messages arrive. The demo can measure what that saves. In one run in headless Chrome, with 2,000 updates per second, a chart and a ladder with 50 levels per side:
 
 | One render per | Updates applied per second | React renders per second |
@@ -172,6 +174,21 @@ Without grouping, prices and sizes are the exact text the exchange sent. Totals,
 | Update         |                      1,302 |                    1,302 |
 
 When the page cannot keep up, the simulated market slows down. A real one would not. This is a single short run. Press **Measure** on the [demo page](https://avhn.github.io/depthbook/) for the numbers of your browser.
+
+## Prices that you already have
+
+If your app has a connection of its own that sends the whole book each time, `createManualBook` does the rest: sorting, grouping, totals. It opens nothing and is 2.7 kB on its own.
+
+```ts
+import { createManualBook } from "depthbook";
+
+const book = createManualBook();
+book.subscribe(() => console.log(book.getView({ levels: 20, grouping: "0.5" })));
+book.replace({ bids: [["99", "2"]], asks: [["101", "1"]] }); // after every message
+book.clear(); // when the connection breaks
+```
+
+`getView` returns null before the first `replace` and after `clear`. A market without orders is a view with two empty sides. If `replace` cannot read a price or a size, it throws and the book is empty. Nothing here notices a missing message, so for a feed of single changes write [an adapter](docs/recipes.md#connect-your-own-exchange) instead. [This recipe](docs/recipes.md#use-a-connection-that-you-already-have) shows such a book in React.
 
 ## React
 
@@ -237,12 +254,12 @@ Minified and gzipped, without React:
 
 | Import                                  |          Size |
 | --------------------------------------- | ------------: |
-| `depthbook`                             |        7.3 kB |
+| `depthbook`                             |        7.9 kB |
 | One exchange                            | 0.9 to 1.5 kB |
-| `depthbook/react`, including the core   |       12.5 kB |
-| `depthbook/testing`, including the core |        7.7 kB |
+| `depthbook/react`, including the core   |       12.7 kB |
+| `depthbook/testing`, including the core |        7.8 kB |
 
-With a bundler, an app that imports only `createOrderBook` gets 6.4 kB. CI fails when an import exceeds its budget or the size stated here.
+With a bundler, an app that imports only `createOrderBook` gets 6.5 kB, and one with only `createManualBook` 2.7 kB. CI fails when an import exceeds its budget or the size stated here.
 
 ## Compatibility
 
@@ -270,7 +287,7 @@ The package contains [`llms.txt`](https://github.com/avhn/depthbook/blob/main/ll
 ## More
 
 - [API reference](docs/api.md)
-- [Recipes](docs/recipes.md): custom exchanges, switching markets, shared feeds, Next.js, tests, servers
+- [Recipes](docs/recipes.md): custom exchanges, a connection of your own, switching markets, shared feeds, Next.js, tests, servers
 - [Architecture](docs/architecture.md): the rules per exchange, precision and limits
 - [Usage policy](docs/usage-policy.md): versions, runtimes and exchange terms
 - [What a book costs](docs/benchmarks.md): processor time and memory, measured with real trading

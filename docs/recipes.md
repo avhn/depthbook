@@ -167,6 +167,74 @@ test("does not repeat a request that was refused", () => {
 });
 ```
 
+## Use a connection that you already have
+
+Some apps get the whole order book from their own server, over a connection that they need anyway. `createManualBook` takes such books as they are and gives you the same views as `createOrderBook`. It has no hook of its own, because `useSyncExternalStore` is all that it needs.
+
+The book shows what it was given last, for as long as you let it. So this component clears it when the connection breaks, and starts with an empty one for every symbol. With `quote`, it can also say what everything costs that is offered down to the last row.
+
+[examples/recipes/manual.tsx](https://github.com/avhn/depthbook/blob/main/examples/recipes/manual.tsx)
+
+```tsx
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { createManualBook, type ManualPrices } from "depthbook";
+import { OrderBookLadder } from "depthbook/react";
+
+/** The connection that your app already has. It hands over the whole book after every change, and
+ * null when it breaks. The function that it returns ends that, so nothing arrives late. */
+export type Follow = (
+  symbol: string,
+  onPrices: (prices: ManualPrices | null) => void,
+) => () => void;
+
+/** Create `follow` outside of the component, because another function is another connection. */
+export function OwnMarket({ symbol, follow }: { symbol: string; follow: Follow }) {
+  // Another symbol begins with a book of its own, and not with the prices of the last one.
+  const market = useMemo(() => ({ symbol, follow, book: createManualBook() }), [symbol, follow]);
+  const { book } = market;
+  useEffect(() => {
+    const { symbol, follow, book } = market;
+    const stop = follow(symbol, (prices) => {
+      if (!prices) return book.clear();
+      try {
+        book.replace(prices);
+      } catch (error) {
+        // The book is empty now. It fills again with the next message that can be read.
+        console.warn(error);
+      }
+    });
+    return () => {
+      stop();
+      book.clear();
+    };
+  }, [market]);
+
+  const view = useSyncExternalStore(
+    book.subscribe,
+    () => book.getView({ levels: 10, quote: true }),
+    // A server has no connection.
+    () => null,
+  );
+  if (!view) return <p>No prices</p>;
+  const last = view.asks.at(-1);
+  return (
+    <>
+      <OrderBookLadder view={view} />
+      {last && (
+        <p>
+          {last.total} for {last.quoteTotal}
+        </p>
+      )}
+    </>
+  );
+}
+```
+
+- Prices and sizes can be text or numbers. If your server sends objects, turn them into pairs: `bids.map(({ price, size }) => [price, size] as const)`.
+- `quoteTotal / total` is the average price down to a row. Print it with as many decimals as your market has.
+- Give it every level that your server sends. If those are only the best 20, the last group of a view with `grouping` can be too small, because the book cannot know that there is more.
+- Without React, call `book.subscribe` and read `book.getView()` in the listener. It is called at once when the book changes, and not once per frame. If your server sends many messages per second, wait for the next frame before you draw.
+
 ## Switch between exchanges
 
 A list of markets has the type `OrderBookOptions[]`. When the market changes, the hook closes the old connection and opens the new one. The ladder is empty in between, so prices of two markets never mix.

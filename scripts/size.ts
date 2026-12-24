@@ -3,24 +3,27 @@
 import { resolve } from "node:path";
 
 const budgets = {
-  index: 7400,
-  createOrderBook: 6500,
+  index: 7900,
+  createOrderBook: 6600,
+  createManualBook: 2800,
   binance: 1600,
   okx: 1900,
   coinbase: 1600,
   kraken: 1900,
   bybit: 1600,
-  testing: 7800,
-  react: 12600,
+  testing: 7900,
+  react: 12800,
 };
 type Entry = keyof typeof budgets;
 
 async function measure(entry: Entry) {
-  // Not a file, but what a bundler makes of an app that imports nothing else.
-  const app = resolve("dist/createOrderBook.js");
+  // Two of them are not files, but what a bundler makes of an app that imports nothing else.
+  const app = (name: string) => ({
+    [resolve(`dist/${name}.js`)]: `import { ${name} } from "./index.js"; console.log(${name});`,
+  });
   const build = await Bun.build({
     entrypoints: [resolve(`dist/${entry}.js`)],
-    files: { [app]: `import { createOrderBook } from "./index.js"; console.log(createOrderBook);` },
+    files: { ...app("createOrderBook"), ...app("createManualBook") },
     target: "browser",
     minify: true,
     external: ["react", "react/jsx-runtime"],
@@ -48,6 +51,7 @@ const claims: [RegExp, ...number[]][] = [
   [/badge\/core-([\d.]+)%20kB/, sizes.index],
   [/^\| `depthbook` +\| +([\d.]+) kB/m, sizes.index],
   [/imports only `createOrderBook` gets ([\d.]+) kB/, sizes.createOrderBook],
+  [/only `createManualBook` ([\d.]+) kB/, sizes.createManualBook],
   [
     /^\| One exchange +\| +([\d.]+) to ([\d.]+) kB/m,
     Math.min(...exchanges),

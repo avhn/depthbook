@@ -136,3 +136,16 @@ test("server rendering is inert for owned options, chart and badge include text 
   expect(output).toContain("Market depth: Bids 1, Asks 1, Midpoint ");
   expect(output).toContain("live");
 });
+
+test("a component can ask for quote totals, and stop asking", () => {
+  const { start, book, send, advance } = setup();
+  start();
+  send(frame(1, { bids: [["9.5", "2"]] }));
+  advance(16);
+  const hook = renderHook(({ quote }) => useOrderBookLadder(book, { quote }), {
+    initialProps: { quote: true },
+  });
+  expect(hook.result.current.bids[0]).toMatchObject({ quoteSize: "19", quoteTotal: 19 });
+  hook.rerender({ quote: false });
+  expect(hook.result.current.bids[0]).not.toHaveProperty("quoteSize");
+});

@@ -213,16 +213,16 @@ export function useOrderBook<S extends string, O extends object, T>(
 ): T;
 export function useOrderBook<S extends string, O extends object, T>(
   input: BookInput<S, O>,
-  { levels, grouping }: ViewOptions = {},
+  { levels, grouping, quote }: ViewOptions = {},
   selector?: BookSelector<T>,
 ): T | OrderBookView {
   // A book stays one, whatever else somebody has attached to it.
   const own = useOwnBook("getView" in input ? undefined : input);
   const book = "getView" in input ? input : own!;
   const [read, readOnServer] = useMemo(() => {
-    const options = { levels, grouping };
+    const options = { levels, grouping, quote };
     return [createReader(book, options, selector), createReader(unstarted, options, selector)];
-  }, [book, levels, grouping, selector]);
+  }, [book, levels, grouping, quote, selector]);
   return useSyncExternalStore(book.subscribe, read, readOnServer);
 }
 

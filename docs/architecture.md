@@ -119,9 +119,17 @@ Prices and sizes stay in the text the exchange sent. Accepted are plain decimals
 
 Levels are sorted by the price as a JavaScript number. Two prices that differ only beyond its precision would become one level. If an exchange sends such a pair, the connection fails with `invalid`.
 
-Grouping uses integer arithmetic on the decimal text. A bid moves down to the next multiple of the step and an ask up, and a price that is already a multiple stays where it is: `0.30` with a step of `0.05` is still `0.30`. Sizes in a group are added exactly. A group that reaches beyond the last level of the book is left out, because its size would be too small.
+Grouping uses integer arithmetic on the decimal text. A bid moves down to the next multiple of the step and an ask up, and a price that is already a multiple stays where it is: `0.30` with a step of `0.05` is still `0.30`. Sizes in a group are added exactly. If an exchange sends only part of its levels, a group that reaches beyond the last one is left out, because its size would be too small.
 
 Totals, spread, midpoint and imbalance are JavaScript numbers. They are made for charts and labels, not for accounting. Spread and midpoint are calculated from the decimal text. Totals are rounded to the last decimal that the sizes need, because 0.1 + 0.2 would otherwise be 0.30000000000000004. That works for up to 15 digits, counted down to that decimal. A longer total keeps the usual error of floating point.
+
+With `quote`, price and size are multiplied and added up in the same integer arithmetic, level by level and before grouping, because the price of a group is only its edge. `quoteSize` has all digits. `quoteTotal` is the number next to the exact sum.
+
+## Books without a connection
+
+`createManualBook` uses the same sorted levels and views, and nothing else of the engine. Each `replace` builds a new book and shows it only when all of its levels have been read. If one cannot be read, the old prices go as well: the app has just been told that they are no longer right. Whether a message is late, belongs to another market or is missing, only the app can know.
+
+Its listeners are called at once and not once per frame, so it needs no scheduler. Before the first `replace` and after `clear`, `getView` is null. An empty view would look like a market without orders, and the book has no status that could tell the two apart.
 
 ## Speed
 

@@ -14,7 +14,7 @@ Apart from the exceptions below, only a major release changes or removes:
 A minor release can add to all of this. Four additions can reach code that you have already written:
 
 - `ErrorCode` can get another member, and `TestFailure` with it, so give a `switch` over one a `default`. A book has six states, and no minor release adds one.
-- Objects that you receive can get more properties, and so can the JSON of the command line. In a type that a component takes back, such as `OrderBookView`, a new property is optional. `OrderBook` is different: only `createOrderBook` makes one, so it can get more methods.
+- Objects that you receive can get more properties, and so can the JSON of the command line. In a type that a component takes back, such as `OrderBookView`, a new property is optional. `OrderBook` and `ManualBook` are different: only depthbook makes them, so they can get more methods.
 - Interfaces that you implement, such as `Adapter` or `Transport`, can get more optional members.
 - `parse` of a built-in adapter can return another word next to `"closing"` and `"confirmed"`. If you call it yourself, pass on what you do not know.
 
@@ -45,7 +45,7 @@ Only public market data is used. Nothing in this library takes a key, places an 
 
 An exchange can change or close a feed, limit connections, or block a region, and its own terms apply to the data: [Binance](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams), [OKX](https://www.okx.com/docs-v5/en/), [Coinbase](https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/websocket/websocket-channels), [Kraken](https://docs.kraken.com/api/docs/guides/spot-ws-book-v2/) and [Bybit](https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook). The MIT license covers this code, not the data or the names of the exchanges.
 
-Every book has its own connection, and opens a second one for a moment to check a quiet market or to leave a connection that is about to end. On Binance, each of these connections also requests a snapshot, and so does a book when half of the levels of its last one are used up. Share a book when several parts of an app show the same market, and close it when nobody is looking.
+Every book from `createOrderBook` has its own connection, and opens a second one for a moment to check a quiet market or to leave a connection that is about to end. On Binance, each of these connections also requests a snapshot, and so does a book when half of the levels of its last one are used up. Share a book when several parts of an app show the same market, and close it when nobody is looking.
 
 The exchanges count everything that comes from your address, and one book does not know about another. So open many books one after another. OKX accepts three new connections per second. Binance accepts [300 in five minutes](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md), so one per second. It also allows requests with a total weight of 6,000 per minute, and a snapshot with 1,000 levels weighs 50 ([other sizes](api.md#binanceoptions)).
 

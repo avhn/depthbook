@@ -12,6 +12,7 @@ An order book arrives as one snapshot followed by changes. depthbook checks ever
 | Prices once: a script, a cron job, a check                | `await readOrderBook(market, { levels })`                     |
 | Prices as they change: a worker, a logger, an alert       | `for await (const turn of streamOrderBook(market, { levels }))` |
 | Prices for every request to a server                      | One `createOrderBook` for the whole process                   |
+| Prices that your own connection already receives           | `createManualBook()`                                          |
 | React                                                     | The hooks from `depthbook/react`                              |
 | Tests                                                     | Any of these with `createTestMarket(prices).options`          |
 
@@ -103,9 +104,9 @@ Two options work the same on every exchange:
 
 ## What you get back
 
-- `getView({ levels = 20, grouping })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null. Those two are also null when one side of a live book is empty. `maxTotal` is the larger total of the two sides, and `imbalance` goes from -1 (only asks) to 1 (only bids).
-- A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw.
-- A group that reaches beyond the last level of the book is left out. If a live book has no rows with `grouping` but has some without it, the step is too large for its depth.
+- `getView({ levels = 20, grouping, quote })` returns `{ bids, asks, maxTotal, mid, spread, imbalance }`, best price first. Outside `live` both sides are empty and `mid` and `spread` are null. Those two are also null when one side of a live book is empty. `maxTotal` is the larger total of the two sides, and `imbalance` goes from -1 (only asks) to 1 (only bids).
+- A row is `{ price: string, size: string, total: number }`. Prices and sizes are decimal text. Convert them only to display or to draw. With `quote: true` it also has `quoteSize: string`, price times size, and `quoteTotal: number`, which adds those up. `quoteTotal / total` is the average price down to that row. Do not multiply the price of a group by its size, because that price is only the edge of the group.
+- If an exchange sends only part of its levels, a group that reaches beyond the last one is left out. If a live book has no rows with `grouping` but has some without it, the step is too large for its depth.
 - `getSnapshot()` has everything but the prices: `{ status, version, updates, seq, ts, checksum }`. `seq` and `ts` are null unless the book is live. `checksum` is `"verified"` or `"unavailable"`. `ts` is the exchange's time of the last message in Unix milliseconds. A Binance snapshot has none, so there it is the time of arrival.
 - Both return the same object until something changes, so they are safe for `useSyncExternalStore` and memoization.
 - `status.state` is one of six:
@@ -178,6 +179,35 @@ function Ladder({ book }: { book: OrderBook }) {
 - For a single component, `useOrderBook(options, { levels })` does the work of the first and the third hook.
 - `depthbook/react/styles.css` puts the ladder into columns and adds colors and bars. Import it once in the app. Without it the ladder is plain text.
 
+## Prices from your own connection
+
+For an app that already receives whole books, for example from its own server. It opens no connection and has no status.
+
+```ts
+import { BookError, createManualBook } from "depthbook";
+
+const book = createManualBook();
+const cancel = book.subscribe(() => {
+  const view = book.getView({ levels: 10, grouping: "0.5" }); // null: no prices
+  console.log(view?.bids[0]?.price, view?.mid);
+});
+function onMessage(message: { bids: [number, number][]; asks: [number, number][] }) {
+  try {
+    book.replace(message); // all levels of both sides, as [price, size], text or numbers
+  } catch (error) {
+    // The code is always "invalid". The book is empty until the next message that can be read.
+    if (error instanceof BookError) console.warn(error.message);
+  }
+}
+// When the connection breaks or the market changes: book.clear();
+```
+
+- Call `clear` yourself. The book cannot know that a connection is lost, or that a message is late or belongs to another market.
+- `getView` returns null before the first `replace` and after `clear`. A market without orders is a view with two empty sides.
+- Listeners are called at once, after every `replace` and every `clear` that changes something. If one of them changes the book, those after it hear only of the newest state.
+- In React, use `useSyncExternalStore(book.subscribe, () => book.getView({ levels: 10 }), () => null)`. The hooks of `depthbook/react` do not take this book, but `OrderBookLadder` and `DepthChart` take its view.
+- For a feed that sends single changes, write an adapter instead, as below.
+
 ## An exchange of your own
 
 ```ts
@@ -247,7 +277,7 @@ export const acme = defineAdapter({
 The npm package contains them too: the changelog next to this file, the guides in `docs/`.
 
 - [API reference](https://github.com/avhn/depthbook/blob/main/docs/api.md): every export with its type
-- [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, switching markets, shared feeds, grouping, Next.js, tests, servers
+- [Recipes](https://github.com/avhn/depthbook/blob/main/docs/recipes.md): custom exchanges, a connection of your own, switching markets, shared feeds, grouping, Next.js, tests, servers
 - [Architecture](https://github.com/avhn/depthbook/blob/main/docs/architecture.md): sequence rules per exchange, precision, limits
 - [Usage policy](https://github.com/avhn/depthbook/blob/main/docs/usage-policy.md): supported runtimes, versions, exchange terms
 - [What a book costs](https://github.com/avhn/depthbook/blob/main/docs/benchmarks.md): processor time and memory

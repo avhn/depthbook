@@ -145,8 +145,12 @@ function tidy(value: number, places: number) {
   return units < 1e15 ? units / unit : value;
 }
 
-// Integer decimal arithmetic only on grouped paths. Retain the finest size scale per bucket.
-function parts(value: string): [units: bigint, places: number] {
+// A decimal as an integer and the number of its decimals. Only grouping, quote totals, spread and
+// midpoint need this.
+type Exact = readonly [units: bigint, places: number];
+const zero: Exact = [0n, 0];
+
+function parts(value: string): Exact {
   return [BigInt(value.replace(".", "")), placesOf(value)];
 }
 
@@ -154,19 +158,37 @@ function scale(value: bigint, places: number) {
   return value * 10n ** BigInt(places);
 }
 
-function format(value: bigint, places: number) {
+// The sum has as many decimals as the finer of the two.
+function add([one, onePlaces]: Exact, [other, otherPlaces]: Exact): Exact {
+  const places = Math.max(onePlaces, otherPlaces);
+  return [scale(one, places - onePlaces) + scale(other, places - otherPlaces), places];
+}
+
+function format([value, places]: Exact) {
   const digits = value.toString().padStart(places + 1, "0");
   return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
 }
 
-function* grouped(rows: Iterable<Level>, tick: string, roundUp: boolean): Generator<Level> {
+// A level or a group, with its price times its size if somebody asked for that.
+type Row = readonly [price: string, size: string, worth?: Exact | undefined];
+
+// Multiplied before grouping, because the price of a group is only its edge.
+function* valued(rows: Iterable<Level>): Generator<Row> {
+  for (const [price, size] of rows) {
+    const [priceUnits, pricePlaces] = parts(price);
+    const [sizeUnits, sizePlaces] = parts(size);
+    yield [price, size, [priceUnits * sizeUnits, pricePlaces + sizePlaces]];
+  }
+}
+
+function* grouped(rows: Iterable<Row>, tick: string, roundUp: boolean): Generator<Row> {
   const [tickUnits, tickPlaces] = parts(tick);
   let bucket: bigint | undefined;
   let label = "";
   let border = 0;
-  let quantity = 0n;
-  let quantityPlaces = 0;
-  for (const [price, size] of rows) {
+  let quantity = zero;
+  let worth: Exact | undefined;
+  for (const [price, size, value] of rows) {
     // Ordinary numbers are enough for a price inside of the group. At its border and beyond,
     // align price and tick and divide. Bids round down, asks round up.
     if (bucket === undefined || (Number(price) - border) * (roundUp ? -1 : 1) <= 0) {
@@ -175,35 +197,46 @@ function* grouped(rows: Iterable<Level>, tick: string, roundUp: boolean): Genera
       const numerator = scale(priceUnits, tickPlaces);
       const index = (numerator + (roundUp ? denominator - 1n : 0n)) / denominator;
       if (index !== bucket) {
-        if (bucket !== undefined) yield [label, format(quantity, quantityPlaces)];
+        if (bucket !== undefined) yield [label, format(quantity), worth];
         bucket = index;
-        label = format(index * tickUnits, tickPlaces);
+        label = format([index * tickUnits, tickPlaces]);
         border = Number(label);
-        quantity = 0n;
-        quantityPlaces = 0;
+        quantity = zero;
+        worth = undefined;
       }
     }
-    const [sizeUnits, sizePlaces] = parts(size);
-    const places = Math.max(sizePlaces, quantityPlaces);
-    quantity = scale(quantity, places - quantityPlaces) + scale(sizeUnits, places - sizePlaces);
-    quantityPlaces = places;
+    quantity = add(quantity, parts(size));
+    worth = value && add(worth ?? zero, value);
   }
-  if (bucket !== undefined) yield [label, format(quantity, quantityPlaces)];
+  if (bucket !== undefined) yield [label, format(quantity), worth];
 }
 
-function project(side: Side, levels: number, tick: string | undefined, isAsk: boolean) {
-  const raw = side.top();
+function project(
+  side: Side,
+  levels: number,
+  tick: string | undefined,
+  quote: boolean | undefined,
+  isAsk: boolean,
+) {
+  const raw = quote ? valued(side.top()) : side.top();
   const projected = tick ? grouped(raw, tick, isAsk) : raw;
   const end = side.end();
   const rows: PriceLevel[] = [];
   let total = 0;
   let places = 0;
-  for (const [price, size] of projected) {
+  let worthSoFar = zero;
+  for (const [price, size, worth] of projected) {
     // This group goes on where the known levels end, so its size would be too small.
     if ((Number(price) - end) * (isAsk ? 1 : -1) > 0) break;
     places = Math.max(places, usedPlacesOf(size));
     total = tidy(total + Number(size), places);
-    rows.push({ price, size, total });
+    if (worth) {
+      worthSoFar = add(worthSoFar, worth);
+      const quoteSize = canonical(format(worth));
+      rows.push({ price, size, total, quoteSize, quoteTotal: Number(format(worthSoFar)) });
+    } else {
+      rows.push({ price, size, total });
+    }
     if (rows.length === levels) break;
   }
   return { rows, total };
@@ -272,10 +305,10 @@ export class Book {
     return calculate([...this.bids.top(25)], [...this.asks.top(25)]);
   }
 
-  view({ levels = 20, grouping }: ViewOptions = {}): OrderBookView {
+  view({ levels = 20, grouping, quote }: ViewOptions = {}): OrderBookView {
     positive(levels, "levels");
     if (grouping !== undefined) numberOf(grouping, "grouping");
-    const key = `${levels}/${grouping ?? ""}`;
+    const key = `${levels}/${grouping ?? ""}/${quote ? "quote" : ""}`;
     const cached = this.views.get(key);
     if (cached) return cached;
 
@@ -294,8 +327,8 @@ export class Book {
       mid = Number(`${(bid + ask) * 5n}e-${places + 1}`);
       spread = Number(`${ask - bid}e-${places}`);
     }
-    const bids = project(this.bids, levels, grouping, false);
-    const asks = project(this.asks, levels, grouping, true);
+    const bids = project(this.bids, levels, grouping, quote, false);
+    const asks = project(this.asks, levels, grouping, quote, true);
     const sum = bids.total + asks.total;
     const view = {
       bids: bids.rows,
