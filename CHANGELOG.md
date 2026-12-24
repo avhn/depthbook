@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+There is nothing to do when you update.
+
+### Fixed
+
+- With `grouping`, the last row could show too small a size if the exchange sends only part of its levels. A group that reaches beyond the last known price is left out, but its border was taken for that price if both are the same as a JavaScript number, which can happen from 16 digits on. Now their digits decide. For the same reason, an update just beyond the end of a snapshot could pass for a known price, and no longer does.
+
 ## 1.1.0
 
 For apps that already receive whole order books over a connection of their own. Nothing changes for the books from `createOrderBook`, and there is nothing to do when you update.
