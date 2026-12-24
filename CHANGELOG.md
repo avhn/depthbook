@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0
+
+For apps that already receive whole order books over a connection of their own. Nothing changes for the books from `createOrderBook`, and there is nothing to do when you update.
+
+### New
+
+- **`createManualBook()`** returns a book without a connection. `replace({ bids, asks })` shows a whole book, `clear()` takes it away, and `getView` and `subscribe` are those of the other books, except that `getView` returns null before the first `replace` and after `clear`. Prices and sizes can be text or numbers. If one cannot be read, the book is cleared and `replace` throws a `BookError` with the code `invalid`. There is a [recipe](https://github.com/avhn/depthbook/blob/main/docs/recipes.md#use-a-connection-that-you-already-have) for React.
+- **`quote: true`** next to `levels` and `grouping`, for `getView`, the hooks, `readOrderBook` and `streamOrderBook`. Every row then has `quoteSize`, its price times its size as exact text, and `quoteTotal`, which adds those up from the best price. A group adds up its levels at their own prices, so `quoteTotal / total` is the average price down to a row, also with `grouping`.
+
+### Changed
+
+- The core has 7.9 kB instead of 7.3. An app that imports only `createOrderBook` gets 0.1 kB more, and one that imports only `createManualBook` 2.7 kB in all.
+
 ## 1.0.0
 
 depthbook keeps order books from Binance, OKX, Coinbase, Kraken and Bybit in sync, and shows no prices once it finds that a message is missing. It needs no API key and no other package, and comes with React hooks, a ladder and a depth chart. It is for showing and watching a market, not for trading on it.
