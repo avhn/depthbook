@@ -3,8 +3,8 @@
 import { resolve } from "node:path";
 
 const budgets = {
-  index: 7900,
-  createOrderBook: 6600,
+  index: 7950,
+  createOrderBook: 6650,
   createManualBook: 2800,
   binance: 1600,
   okx: 1900,

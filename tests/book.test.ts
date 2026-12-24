@@ -86,6 +86,54 @@ test("a price that a number cannot tell from the border of a group stays on its 
   expect(bids.map((row) => row.price)).toEqual(["900", "899"]);
   expect(asks.map((row) => row.price)).toEqual(["901", "902"]);
 });
+test("a group beyond the last known level is left out, also if only its digits tell", () => {
+  // As numbers, the last price of each side is the same as the border of its group.
+  const levels = frame(1, {
+    bids: [
+      ["9007199254740998", "1"],
+      ["9007199254740996.5", "1"],
+    ],
+    asks: [
+      ["9007199254740990", "1"],
+      ["9007199254740992.5", "1"],
+    ],
+  });
+  // Cut off by the snapshot, and by the feed.
+  for (const data of [new Book(Infinity, 2), new Book(2)]) {
+    data.apply(levels);
+    const { bids, asks } = data.view({ grouping: "1" });
+    expect(bids.map((row) => row.price)).toEqual(["9007199254740998"]);
+    expect(asks.map((row) => row.price)).toEqual(["9007199254740990"]);
+  }
+  // Nothing is missing here, so every group is complete.
+  const whole = new Book();
+  whole.apply(levels);
+  expect(whole.view({ grouping: "1" }).asks.at(-1)?.price).toBe("9007199254740993");
+});
+
+test("a price beyond the end of a snapshot stays unknown, also if only its digits tell", () => {
+  const data = new Book(Infinity, 2);
+  const prices = () => data.view().asks.map((row) => row.price);
+  data.apply(
+    frame(1, {
+      bids: [],
+      asks: [
+        ["9007199254740990", "1"],
+        ["9007199254740992", "1"],
+      ],
+    }),
+  );
+  // While the end is there, the two cannot be told apart, and that is still an error.
+  const beyond = frame(3, { bids: [], asks: [["9007199254740993", "1"]] });
+  expect(() => data.apply(beyond)).toThrow("more digits than a number can tell apart");
+  data.apply(frame(2, { bids: [], asks: [["9007199254740992", "0"]] }));
+  data.apply(beyond);
+  expect(prices()).toEqual(["9007199254740990"]);
+  // The end itself was known, and so is everything before it.
+  data.apply(frame(4, { bids: [], asks: [["9007199254740992.0", "2"]] }));
+  expect(prices()).toEqual(["9007199254740990", "9007199254740992.0"]);
+});
+
 test("a message without levels does not make anybody render again", () => {
   const { book, start, send } = setup();
   start();

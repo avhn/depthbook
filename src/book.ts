@@ -38,28 +38,24 @@ function canonical(text: string) {
 class Side {
   private keys: number[] = [];
   private rows = new Map<number, Level>();
-  // Where a snapshot was cut off. Prices beyond it exist, but nobody has said which.
-  private edge: number;
+  // Where a snapshot was cut off, if it was. Prices beyond it exist, but nobody has said which.
+  private edge: string | undefined;
   constructor(
     private direction: 1 | -1,
     private depth: number,
     private requested: number,
     private isExact: boolean,
-  ) {
-    this.edge = direction * Infinity;
-  }
+  ) {}
 
   apply(levels: readonly Level[], reset: boolean) {
     if (reset) {
       this.rows.clear();
       this.keys = [];
-      this.edge = this.direction * Infinity;
+      this.edge = undefined;
     }
     for (const [price, size] of levels) {
       const key = numberOf(price, "price");
       const quantity = numberOf(size, "size");
-      // One known price among unknown ones says nothing.
-      if ((key - this.edge) * this.direction > 0) continue;
       const previous = this.rows.get(key);
       if (previous && previous[0] !== price && canonical(previous[0]) !== canonical(price)) {
         throw new BookError(
@@ -67,6 +63,8 @@ class Side {
           `Price ${price} has more digits than a number can tell apart`,
         );
       }
+      // One known price among unknown ones says nothing.
+      if (!previous && isBeyond(price, this.edge, this.direction)) continue;
       if (quantity) {
         this.rows.set(key, [price, size]);
         if (!reset && !previous) this.keys.splice(this.position(key), 0, key);
@@ -80,7 +78,7 @@ class Side {
       this.keys = Array.from(this.rows.keys()).sort(
         (left, right) => (left - right) * this.direction,
       );
-      if (levels.length >= this.requested) this.edge = this.keys.at(-1) ?? this.edge;
+      if (levels.length >= this.requested) this.edge = this.rows.get(this.keys.at(-1)!)?.[0];
     }
     if (this.isExact && this.keys.length > this.depth) {
       const message = `Update missing: ${this.keys.length} levels in a feed of ${this.depth}`;
@@ -114,14 +112,14 @@ class Side {
     return this.rows.get(this.keys[0]!)?.[0];
   }
 
-  // The last price that is known.
+  // The last price that is known, or nothing if there are no others.
   end() {
-    return this.keys[this.depth - 1] ?? this.edge;
+    return this.rows.get(this.keys[this.depth - 1]!)?.[0] ?? this.edge;
   }
 
   // How many of the requested levels are left, as a share. A complete side never runs out.
   left() {
-    return Number.isFinite(this.edge) ? this.keys.length / this.requested : 1;
+    return this.edge === undefined ? 1 : this.keys.length / this.requested;
   }
 }
 
@@ -145,8 +143,8 @@ function tidy(value: number, places: number) {
   return units < 1e15 ? units / unit : value;
 }
 
-// A decimal as an integer and the number of its decimals. Only grouping, quote totals, spread and
-// midpoint need this.
+// A decimal as an integer and the number of its decimals. Only grouping, quote totals, spread,
+// midpoint and prices that are equal as numbers need this.
 type Exact = readonly [units: bigint, places: number];
 const zero: Exact = [0n, 0];
 
@@ -164,9 +162,20 @@ function add([one, onePlaces]: Exact, [other, otherPlaces]: Exact): Exact {
   return [scale(one, places - onePlaces) + scale(other, places - otherPlaces), places];
 }
 
+function subtract(one: Exact, [units, places]: Exact) {
+  return add(one, [-units, places]);
+}
+
 function format([value, places]: Exact) {
   const digits = value.toString().padStart(places + 1, "0");
   return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
+}
+
+// Whether a price is further from the best one than the end. Where numbers cannot tell, digits do.
+function isBeyond(price: string, end: string | undefined, direction: 1 | -1) {
+  if (end === undefined) return false;
+  const distance = Number(price) - Number(end) || subtract(parts(price), parts(end))[0];
+  return direction > 0 ? distance > 0 : distance < 0;
 }
 
 // A level or a group, with its price times its size if somebody asked for that.
@@ -227,7 +236,7 @@ function project(
   let worthSoFar = zero;
   for (const [price, size, worth] of projected) {
     // This group goes on where the known levels end, so its size would be too small.
-    if ((Number(price) - end) * (isAsk ? 1 : -1) > 0) break;
+    if (isBeyond(price, end, isAsk ? 1 : -1)) break;
     places = Math.max(places, usedPlacesOf(size));
     total = tidy(total + Number(size), places);
     if (worth) {
@@ -319,13 +328,11 @@ export class Book {
     let mid = null;
     let spread = null;
     if (bestBid !== undefined && bestAsk !== undefined) {
-      const [bidUnits, bidPlaces] = parts(bestBid);
-      const [askUnits, askPlaces] = parts(bestAsk);
-      const places = Math.max(bidPlaces, askPlaces);
-      const bid = scale(bidUnits, places - bidPlaces);
-      const ask = scale(askUnits, places - askPlaces);
-      mid = Number(`${(bid + ask) * 5n}e-${places + 1}`);
-      spread = Number(`${ask - bid}e-${places}`);
+      const bid = parts(bestBid);
+      const ask = parts(bestAsk);
+      const [sum, places] = add(bid, ask);
+      mid = Number(`${sum * 5n}e-${places + 1}`);
+      spread = Number(`${subtract(ask, bid)[0]}e-${places}`);
     }
     const bids = project(this.bids, levels, grouping, quote, false);
     const asks = project(this.asks, levels, grouping, quote, true);

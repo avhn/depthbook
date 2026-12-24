@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import fc from "fast-check";
-import { createOrderBook, type Level } from "depthbook";
+import { createOrderBook, type Level, type PriceLevel } from "depthbook";
 import { binance } from "depthbook/binance";
 import { createReplay } from "depthbook/testing";
 import { Book } from "../src/book.js";
@@ -141,4 +141,63 @@ test("a total goes on growing when its digits no longer fit into a number", () =
   // The digits of a number end in the eighth place, so each step can be off by half of one.
   expect(book.view({ levels: 1000 }).maxTotal).toBeCloseTo(100000000.00001, 4);
   expect(book.view({ levels: 1000 }).maxTotal).toBeGreaterThan(100000000.000005);
+});
+
+test("a book that was cut off shows every row of the whole one up to its end, and no other", () => {
+  // Tenths around 2 ** 53, where about 20 prices in a row are the same number.
+  const price = fc
+    .integer({ min: -100, max: 100 })
+    .map((tenths) => `${90071992547409920n + BigInt(tenths)}`.replace(/(.)$/, ".$1"));
+  const tenthsOf = (text: string) =>
+    BigInt(text.includes(".") ? text.replace(".", "") : `${text}0`);
+  const side = fc.uniqueArray(price, { minLength: 2, maxLength: 12, selector: Number });
+  const tick = fc.constantFrom("0.1", "0.3", "1", "2", "2.5", "7");
+  const changes = fc.array(fc.tuple(price, fc.constantFrom("0", "3")), { maxLength: 12 });
+  fc.assert(
+    fc.property(
+      side,
+      fc.integer({ min: 1, max: 12 }),
+      tick,
+      changes,
+      (prices, count, step, list) => {
+        for (const name of ["bids", "asks"] as const) {
+          const sorted = [...prices].sort(
+            (x, y) => (Number(x) - Number(y)) * (name === "asks" ? 1 : -1),
+          );
+          const levels = sorted.map((text, index) => [text, String(index + 1)] as const);
+          const frame = (kind: "snapshot" | "delta", rows: readonly Level[]) => {
+            return { kind, seq: 1, ts: 0, bids: [], asks: [], [name]: rows };
+          };
+          const whole = new Book();
+          const cut = new Book(Infinity, count);
+          whole.apply(frame("snapshot", levels));
+          cut.apply(frame("snapshot", levels.slice(0, count)));
+          const end = count <= levels.length ? tenthsOf(levels[count - 1]![0]) : undefined;
+          const isKnown = (row: PriceLevel) =>
+            end === undefined ||
+            (name === "asks" ? tenthsOf(row.price) <= end : tenthsOf(row.price) >= end);
+          const check = () => {
+            for (const grouping of [undefined, step]) {
+              const [shown, all] = [cut, whole].map(
+                (book) => book.view({ levels: 100, grouping })[name],
+              );
+              expect(shown).toEqual(all!.filter(isKnown));
+            }
+          };
+          check();
+          for (const [text, size] of list) {
+            const known = whole.view({ levels: 100 })[name];
+            // Two prices with one number are refused, and a cut-off book must not run empty.
+            const twin = known.find((row) => Number(row.price) === Number(text));
+            if (size === "0" ? !twin || twin === known[0] : twin && twin.price !== text) continue;
+            const level = [twin?.price ?? text, size] as const;
+            whole.apply(frame("delta", [level]));
+            cut.apply(frame("delta", [level]));
+            check();
+          }
+        }
+      },
+    ),
+    { numRuns: 1000 },
+  );
 });
